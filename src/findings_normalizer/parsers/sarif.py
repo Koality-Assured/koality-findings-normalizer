@@ -68,7 +68,11 @@ _NETWORK_DOUBLE_SLASH_RE = re.compile(r"^//[^/]")
 _MAX_BASE_ID_DEPTH = 16
 
 
-class SarifParseError(ValueError):
+class ParseError(ValueError):
+    """Base error raised when scanner output is malformed or contains unsafe paths."""
+
+
+class SarifParseError(ParseError):
     """Raised when input is not valid SARIF 2.1.0 or contains unsafe paths."""
 
 
@@ -514,6 +518,10 @@ def _extract_location_and_snippet(
                 location["start_column"] = start_col
             end_line = _extract_positive_int(region, "endLine")
             if end_line is not None:
+                if start_line is not None and end_line < start_line:
+                    raise SarifParseError(
+                        f"SARIF region endLine ({end_line}) must be >= startLine ({start_line})"
+                    )
                 location["end_line"] = end_line
             region_snippet = region.get("snippet")
             if isinstance(region_snippet, dict) and isinstance(

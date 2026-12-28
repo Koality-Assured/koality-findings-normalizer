@@ -15,11 +15,15 @@ from pathlib import Path
 from typing import Sequence
 
 from findings_normalizer import __version__
+from findings_normalizer.packs import PackError
+from findings_normalizer.parsers.checkov import CHECKOV_DIALECT, parse_checkov_text
 from findings_normalizer.parsers.sarif import (
     SARIF_DIALECT,
-    SarifParseError,
+    ParseError,
     parse_sarif_text,
 )
+from findings_normalizer.parsers.semgrep import SEMGREP_DIALECT, parse_semgrep_text
+from findings_normalizer.parsers.trivy import TRIVY_DIALECT, parse_trivy_text
 from findings_normalizer.schema import (
     normalize_rfc3339_utc,
     serialize_envelope,
@@ -31,7 +35,13 @@ EXIT_OK = 0
 EXIT_USAGE_ERROR = 2
 EXIT_INPUT_ERROR = 3
 
-SUPPORTED_DIALECTS = (SARIF_DIALECT,)
+_PARSERS = {
+    SARIF_DIALECT: parse_sarif_text,
+    SEMGREP_DIALECT: parse_semgrep_text,
+    TRIVY_DIALECT: parse_trivy_text,
+    CHECKOV_DIALECT: parse_checkov_text,
+}
+SUPPORTED_DIALECTS = tuple(_PARSERS.keys())
 
 
 def _read_input(path_arg: str) -> str:
@@ -173,13 +183,14 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
         print(f"error: failed to read input: {exc}", file=sys.stderr)
         return EXIT_INPUT_ERROR
 
+    parse_fn = _PARSERS[args.dialect]
     try:
-        envelope = parse_sarif_text(
+        envelope = parse_fn(
             raw_text,
             repo_root=args.repo_root,
             ingested_at=ingested_at,
         )
-    except SarifParseError as exc:
+    except (ParseError, PackError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INPUT_ERROR
 

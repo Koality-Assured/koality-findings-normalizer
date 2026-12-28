@@ -1,0 +1,139 @@
+{
+  "engine": {
+    "name": "koality-findings-normalizer",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "findings": [
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "323969a3e2886b6b26fb6e022a216fe09ab1a2458ca1b940a7f7ea5c99f62b58",
+      "finding_id": "63783fb09cb573db9f5a1d16ee1beaa57726b6d467b9ca80b3af06ffd32258bd",
+      "location": {
+        "path": "requirements.txt",
+        "purl": "pkg:pypi/example-parser@0.4.0"
+      },
+      "message": "Synthetic unassigned severity vulnerability.",
+      "rule_id": "CVE-2026-0102",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "2",
+        "name": "trivy",
+        "output_dialect": "trivy-json",
+        "version": "0.72.0"
+      },
+      "severity": "info",
+      "severity_raw": "UNKNOWN",
+      "timestamps": {
+        "ingested_at": "2026-12-28T14:30:00.5Z",
+        "scan_time": "2026-12-28T14:30:00.5Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "e1febf83ef4e1e82a9a0ffdcd661491b510f5a8f535873ec962e2308b7332b4f",
+      "finding_id": "74e94f96dc07f9f96f7b15703623c50579efbf0c414564259fc75e7aa1268f1d",
+      "location": {
+        "end_line": 3,
+        "path": "Dockerfile",
+        "start_line": 3
+      },
+      "message": "Synthetic custom severity misconfiguration",
+      "rule_id": "AVD-DS-0099",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "2",
+        "name": "trivy",
+        "output_dialect": "trivy-json",
+        "version": "0.72.0"
+      },
+      "severity": "info",
+      "severity_raw": "BESPOKE",
+      "timestamps": {
+        "ingested_at": "2026-12-28T14:30:00.5Z",
+        "scan_time": "2026-12-28T14:30:00.5Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "2e2527ab7e875bc71e01ea58e4b7d2d7c6c17a52a05edd9671d901d8fa58ca8f",
+      "finding_id": "cbb01f4990129ed11d4c3b4abbd06b3e3b84320d95c108a281a23b1af8392895",
+      "location": {
+        "path": "requirements.txt"
+      },
+      "message": "Synthetic low-severity issue without PURL",
+      "rule_id": "CVE-2026-0103",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "2",
+        "name": "trivy",
+        "output_dialect": "trivy-json",
+        "version": "0.72.0"
+      },
+      "severity": "low",
+      "severity_raw": "LOW",
+      "timestamps": {
+        "ingested_at": "2026-12-28T14:30:00.5Z",
+        "scan_time": "2026-12-28T14:30:00.5Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "afa9c1eeee8b880163b1663b0fd4f677dcb9bd827fb9c1057a2cf5b691e819be",
+      "finding_id": "def56e05d0b40f04bb53e331bbbaff6c97adf4c7cc9fe54b416fe398a0a8a728",
+      "location": {
+        "end_line": 13,
+        "path": "Dockerfile",
+        "start_line": 12
+      },
+      "message": "Specify at least 1 USER command in Dockerfile with non-root user as argument",
+      "rule_id": "AVD-DS-0002",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "2",
+        "name": "trivy",
+        "output_dialect": "trivy-json",
+        "version": "0.72.0"
+      },
+      "severity": "high",
+      "severity_raw": "HIGH",
+      "timestamps": {
+        "ingested_at": "2026-12-28T14:30:00.5Z",
+        "scan_time": "2026-12-28T14:30:00.5Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "b81f485557d36571dc78026d51a8c537f1127f08fc0cea303064da3ecc34195f",
+      "finding_id": "f0065e2f5aae6910fd2d60c181faafdc06cce1148c0c2808c8a380bcc7f34241",
+      "location": {
+        "path": "requirements.txt",
+        "purl": "pkg:pypi/example-http@1.2.3"
+      },
+      "message": "Synthetic request smuggling issue in example-http",
+      "rule_id": "CVE-2026-0101",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "2",
+        "name": "trivy",
+        "output_dialect": "trivy-json",
+        "version": "0.72.0"
+      },
+      "severity": "critical",
+      "severity_raw": "CRITICAL",
+      "timestamps": {
+        "ingested_at": "2026-12-28T14:30:00.5Z",
+        "scan_time": "2026-12-28T14:30:00.5Z"
+      }
+    }
+  ],
+  "pack": {
+    "name": "trivy",
+    "version": "0.1.0"
+  }
+}

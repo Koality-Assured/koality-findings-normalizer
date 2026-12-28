@@ -1,0 +1,53 @@
+[
+  {
+    "check_type": "terraform",
+    "results": {
+      "passed_checks": [],
+      "failed_checks": [
+        {
+          "check_id": "CKV_AWS_21",
+          "check_name": "Ensure all data stored in the S3 bucket have versioning enabled",
+          "severity": "MEDIUM",
+          "file_path": "/infra/main.tf",
+          "file_line_range": [10, 14],
+          "code_block": [
+            [10, "resource \"aws_s3_bucket\" \"example\" {"],
+            [11, "  bucket = \"synthetic-example-bucket\""]
+          ]
+        }
+      ],
+      "skipped_checks": [],
+      "parsing_errors": []
+    },
+    "summary": {
+      "checkov_version": "3.2.300"
+    }
+  },
+  {
+    "check_type": "dockerfile",
+    "results": {
+      "passed_checks": [],
+      "failed_checks": [
+        {
+          "check_id": "CKV_DOCKER_2",
+          "check_name": "Ensure that HEALTHCHECK instructions have been added to container images",
+          "severity": "NONE",
+          "file_path": "/Dockerfile",
+          "file_line_range": [1, 8]
+        },
+        {
+          "check_id": "CKV_DOCKER_CUSTOM",
+          "check_name": "Synthetic check with unmapped severity",
+          "severity": "CUSTOM_SEV",
+          "file_path": "/Dockerfile",
+          "file_line_range": [2, 2]
+        }
+      ],
+      "skipped_checks": [],
+      "parsing_errors": []
+    },
+    "summary": {
+      "checkov_version": "3.2.300"
+    }
+  }
+]

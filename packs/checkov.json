@@ -1,0 +1,22 @@
+{
+  "name": "checkov",
+  "version": "0.1.0",
+  "output_dialect": "checkov-json",
+  "default_dialect_version": "unknown",
+  "severity_map": {
+    "CRITICAL": "critical",
+    "HIGH": "high",
+    "MEDIUM": "medium",
+    "LOW": "low",
+    "INFO": "info",
+    "NONE": "info",
+    "UNKNOWN": "info"
+  },
+  "default_severity": "info",
+  "confidence_map": {},
+  "default_confidence": "medium",
+  "sources": {
+    "cli_reference": "https://www.checkov.io/2.Basics/CLI%20Command%20Reference.html",
+    "custom_policies": "https://www.checkov.io/3.Custom%20Policies/YAML%20Custom%20Policies.html"
+  }
+}

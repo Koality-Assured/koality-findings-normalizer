@@ -362,3 +362,27 @@ def test_malformed_and_strict_json_sarif_inputs_raise() -> None:
         parse_sarif_dict({"version": "2.0.0", "runs": []})
     with pytest.raises(SarifParseError):
         parse_sarif_dict({"version": "2.1.0", "runs": "not-a-list"})
+    with pytest.raises(SarifParseError, match="endLine"):
+        parse_sarif_dict(
+            {
+                "version": "2.1.0",
+                "runs": [
+                    {
+                        "tool": {"driver": {"name": "range-check"}},
+                        "results": [
+                            {
+                                "ruleId": "R1",
+                                "locations": [
+                                    {
+                                        "physicalLocation": {
+                                            "artifactLocation": {"uri": "a.py"},
+                                            "region": {"startLine": 12, "endLine": 8},
+                                        }
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        )

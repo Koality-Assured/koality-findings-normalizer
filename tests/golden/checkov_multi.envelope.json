@@ -1,0 +1,88 @@
+{
+  "engine": {
+    "name": "koality-findings-normalizer",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "findings": [
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "2cfa5f0e43ec81b3145bc9cd9f72e59465a71d90b648b1a354891b430e93fa46",
+      "finding_id": "1a2a42673b2d0366c42f0802ea61d34d64b219efda5f9ce489a850f427bca1b9",
+      "location": {
+        "end_line": 8,
+        "path": "Dockerfile",
+        "start_line": 1
+      },
+      "message": "Ensure that HEALTHCHECK instructions have been added to container images",
+      "rule_id": "CKV_DOCKER_2",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "unknown",
+        "name": "checkov",
+        "output_dialect": "checkov-json",
+        "version": "3.2.300"
+      },
+      "severity": "info",
+      "severity_raw": "NONE",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "2dfccc15b59299f24d3096beb04f902af3b7f3e660f0e31d082e050d3dcd13e3",
+      "finding_id": "569c3a37db3b9b29a948d8eb08e5e9f227bde01a65ca6707c4f00ebe2551c1de",
+      "location": {
+        "end_line": 2,
+        "path": "Dockerfile",
+        "start_line": 2
+      },
+      "message": "Synthetic check with unmapped severity",
+      "rule_id": "CKV_DOCKER_CUSTOM",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "unknown",
+        "name": "checkov",
+        "output_dialect": "checkov-json",
+        "version": "3.2.300"
+      },
+      "severity": "info",
+      "severity_raw": "CUSTOM_SEV",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "76433615b788d3a4842ee63df7db2ed90547afcaeb5a8b6c3046f9a271ff6415",
+      "finding_id": "9646718b667eeab3696373d5afdb3e0aebd08630341dfe3dbd024cbed6be45d3",
+      "location": {
+        "end_line": 14,
+        "path": "infra/main.tf",
+        "start_line": 10
+      },
+      "message": "Ensure all data stored in the S3 bucket have versioning enabled",
+      "rule_id": "CKV_AWS_21",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "unknown",
+        "name": "checkov",
+        "output_dialect": "checkov-json",
+        "version": "3.2.300"
+      },
+      "severity": "medium",
+      "severity_raw": "MEDIUM",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    }
+  ],
+  "pack": {
+    "name": "checkov",
+    "version": "0.1.0"
+  }
+}

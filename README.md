@@ -20,18 +20,23 @@
 
 ---
 
-## Status: Slice 0 (Envelope v0 + SARIF 2.1.0 Ingest)
+## Status: Slice 1 (Envelope v0 + SARIF 2.1.0, Semgrep, Trivy, Checkov)
 
-This repository implements **Slice 0** of `koality-findings-normalizer`:
+This repository implements **Slice 0** and **Slice 1** of `koality-findings-normalizer`:
 
-- **Frozen findings envelope v0 schema** at [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json) (JSON Schema Draft 2020-12).
+- **Frozen findings envelope v0 schema** at [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json) (JSON Schema Draft 2020-12), including explicit `end_line >= start_line` validation.
+- **Versioned dialect parsing packs** under [`packs/`](packs/) (bundled into wheels via Hatchling `force-include`), keeping severity and confidence translation tables in pack data files separate from the engine:
+  - `semgrep` (`--in semgrep`, Semgrep `--json`)
+  - `trivy` (`--in trivy`, Trivy `--format json` `Vulnerabilities` with `purl` and `Misconfigurations` with `CauseMetadata` lines/snippets; non-line-addressed dependency findings omit `start_line`)
+  - `checkov` (`--in checkov`, Checkov `--output json` single dict or list of `check_type` dicts)
+  - Documented per-cell source citations live in [`packs/README.md`](packs/README.md).
 - **SARIF 2.1.0 parser** handling multi-`run` files, `tool.extensions[].rules[]`, `ruleIndex` lookups (skipped when an explicit `ruleId`/`rule.id` disagrees), strict string-only `partialFingerprints` passthrough, primary-location selection (`locations[0]` only), and safe absolute-to-relative URI/path normalization (`file://`, `uriBaseId` / `%SRCROOT%`, Windows backslashes, absolute `--repo-root` stripping, UNC/network path rejection, null-byte rejection before and after percent-decoding, and `../` traversal rejection on both `artifactLocation.uri` and `logicalLocations`).
 - **Strict RFC 8259 JSON parsing & serialization**: rejects `NaN`, `Infinity`, `-Infinity`, and catches excessive nesting (`RecursionError`) with exit code `3`.
 - **Deterministic serialization & IDs**: sorted keys, 2-space indent, LF line endings, trailing newline, fully deterministic finding sort order with canonical JSON tie-breaking, and stable SHA-256 `finding_id` / `evidence_hash` values.
-- **`koality-normalizer` CLI** (named to avoid collision with `charset-normalizer`'s `normalizer` script) for converting SARIF 2.1.0 into envelope v0 JSON and validating envelopes (`koality-normalizer validate <file>`).
+- **`koality-normalizer` CLI** (named to avoid collision with `charset-normalizer`'s `normalizer` script) for converting SARIF 2.1.0, Semgrep, Trivy, and Checkov outputs into envelope v0 JSON and validating envelopes (`koality-normalizer validate <file>`).
 - **No LLM calls and no network calls** in the scan/ingest path.
 
-Capabilities planned for later slices (dedupe, additional dialects, baseline diffs, CI gate mode, GHCR packaging) are **not implemented yet** — see [Roadmap](#roadmap) below.
+Capabilities planned for later slices (Slice 2 Grype/Noir dialects, Slice 3 dedupe — next up, baseline diffs, CI gate mode, GHCR packaging) are **not implemented yet** — see [Roadmap](#roadmap) below.
 
 ## Install
 
@@ -61,6 +66,11 @@ cat scan.sarif | koality-normalizer --in sarif-2.1.0 - --out -
 # Alternative input flag
 koality-normalizer --in sarif-2.1.0 --in-file scan.sarif --out findings.json
 
+# Convert Semgrep, Trivy, or Checkov JSON reports via versioned packs
+koality-normalizer --in semgrep semgrep.json --repo-root /workspace --out findings.json
+koality-normalizer --in trivy trivy.json --out findings.json
+koality-normalizer --in checkov checkov.json --out findings.json
+
 # Validate any envelope JSON against the frozen v0 schema
 koality-normalizer validate findings.json
 ```
@@ -85,7 +95,7 @@ Canonical schema: [`schemas/findings-envelope-v0.schema.json`](schemas/findings-
 | --- | --- | --- |
 | `envelope_version` | `"0"` | Frozen schema version constant. |
 | `engine` | `{name, version}` | Normalizer engine identity and version. |
-| `pack` | `{name, version}` | Versioned parsing pack identity (`sarif-2.1.0`, `0.1.0`). |
+| `pack` | `{name, version}` | Versioned parsing pack identity (e.g. `sarif-2.1.0`, `semgrep`, `trivy`, `checkov`, each `0.1.0`). |
 | `findings` | `finding[]` | Deterministically sorted normalized findings. |
 | `ext_<tool>_*` | any (optional) | Additive tool-specific extension fields matching `^ext_[a-z0-9]+_[a-z0-9_]+$` (`<tool>` is lowercase alphanumeric, no hyphens; suffix is non-empty `[a-z0-9_]+`). Other unknown keys are rejected. |
 
@@ -127,14 +137,14 @@ ruff check
 pytest tests
 ```
 
-## Roadmap (Not Yet Implemented)
+## Roadmap
 
 | Slice | Scope | Status |
 | --- | --- | --- |
 | Slice 0 | Frozen envelope v0 schema, SARIF 2.1.0 ingest, `koality-normalizer` CLI, `validate` subcommand, golden tests | **Implemented** |
-| Slice 1 | Semgrep, Trivy, and Checkov JSON dialect packs | Planned |
+| Slice 1 | Semgrep, Trivy, and Checkov JSON dialect packs (`packs/*.json` + documented severity tables) | **Implemented** |
 | Slice 2 | Grype (v16) and OWASP Noir JSON dialect packs | Planned |
-| Slice 3 | Within-run deterministic dedupe (`--dedupe`) and false-merge guards | Planned |
+| Slice 3 | Within-run deterministic dedupe (`--dedupe`) and false-merge guards | Planned (next) |
 | Slice 4 | Baseline diff (`--baseline`) and trend views | Planned |
 | Slice 5 | CI gate mode (`--gate`, exit code `1`) and bounded SARIF 2.1.0 re-emission | Planned |
 | Slice 6 | GHCR image release and `--offline` / pinned pack verification | Planned |

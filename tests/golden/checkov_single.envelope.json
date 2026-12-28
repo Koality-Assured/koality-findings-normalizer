@@ -1,0 +1,62 @@
+{
+  "engine": {
+    "name": "koality-findings-normalizer",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "findings": [
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "603f1e0dd5e7ab0a5b4c6557b630ad529a8181ef2659e1be0cbf2994f1629b3b",
+      "finding_id": "a46d7144257671209c44afb8a859178a357c257fb3431a7167a471cc18756782",
+      "location": {
+        "end_line": 14,
+        "path": "infra/main.tf",
+        "start_line": 10
+      },
+      "message": "Ensure S3 buckets are encrypted with KMS by default",
+      "rule_id": "CKV_AWS_145",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "unknown",
+        "name": "checkov",
+        "output_dialect": "checkov-json",
+        "version": "3.2.300"
+      },
+      "severity": "info",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "2c93612d543dc09685e16d423b0d71ea5328f6a99f783d86d7377b52f14af3d2",
+      "finding_id": "b64ac69003c55cace6cfc62ef2e125273d7cca877d96de696c9794bc2d8093d5",
+      "location": {
+        "end_line": 14,
+        "path": "infra/main.tf",
+        "start_line": 10
+      },
+      "message": "Ensure all data stored in the S3 bucket have versioning enabled",
+      "rule_id": "CKV_AWS_21",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "unknown",
+        "name": "checkov",
+        "output_dialect": "checkov-json",
+        "version": "3.2.300"
+      },
+      "severity": "high",
+      "severity_raw": "HIGH",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    }
+  ],
+  "pack": {
+    "name": "checkov",
+    "version": "0.1.0"
+  }
+}
