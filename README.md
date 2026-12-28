@@ -105,8 +105,11 @@ Canonical schema: [`schemas/findings-envelope-v0.schema.json`](schemas/findings-
 | --- | --- | --- |
 | `envelope_version` | `"0"` | Frozen schema version constant. |
 | `engine` | `{name, version}` | Normalizer engine identity and version. |
-| `pack` | `{name, version}` | Versioned parsing pack identity (e.g. `sarif-2.1.0`, `semgrep`, `trivy`, `checkov`, each `0.1.0`). |
+| `pack` | `{name, version}` | Versioned parsing pack identity (e.g. `sarif-2.1.0`, `semgrep`, `trivy`, `checkov`, each `0.1.0`; `multi` when merging multiple `--in` inputs). |
 | `findings` | `finding[]` | Deterministically sorted normalized findings. |
+| `ext_normalizer_packs` | `{name, version}[]` (optional) | Sorted unique list of contributing dialect packs emitted in multi-input merge mode. |
+| `ext_normalizer_dedupe_input_count` | integer (optional) | Total findings entering within-run deduplication when `--dedupe` is enabled. |
+| `ext_normalizer_dedupe_removed` | integer (optional) | Duplicate findings collapsed when `--dedupe` is enabled. |
 | `ext_<tool>_*` | any (optional) | Additive tool-specific extension fields matching `^ext_[a-z0-9]+_[a-z0-9_]+$` (`<tool>` is lowercase alphanumeric, no hyphens; suffix is non-empty `[a-z0-9_]+`). Other unknown keys are rejected. |
 
 ### Finding Fields

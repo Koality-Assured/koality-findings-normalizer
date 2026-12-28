@@ -16,9 +16,10 @@ This matches the canonical `finding_id` identity tuple. Fields outside the key (
 
 1. **URI and separator normalization**: `location.path` passes through `normalize_path()` — strips `file://` URIs, percent-decodes safely, converts Windows backslashes (`\`) to POSIX forward slashes (`/`), collapses redundant slashes (`//`) and `.` / internal `..` segments, and rejects null bytes, UNC/network paths, non-`file` URI schemes, and `..` traversal escaping root.
 2. **Repository root stripping**: When `--repo-root <abs-path>` is provided, absolute paths under that root are stripped to relative POSIX paths. Paths escaping `--repo-root` are rejected with exit code `3`.
-3. **Symlink resolution (off by default)**: Untrusted scan reports must never trigger host filesystem probes. `resolve_symlinks` defaults to `False` in `dedupe.py` and is not turned on automatically by the CLI. Callers opting into `resolve_symlinks=True` programmatically must supply an explicit absolute `repo_root`; targets resolving outside `repo_root` are rejected.
-4. **Line offsets**: `start_line`, `start_column`, and `end_line` are kept as exact positive integers. Line offsets are never fuzzy-matched, bucketed, or rounded, and a missing offset (`None`) never merges with an explicit line number (e.g., `1`).
-5. **Package and endpoint coordinates**: `purl`, `method`, and `endpoint` are preserved verbatim when present so distinct dependencies or HTTP routes in the same file never collapse.
+3. **Trivy OCI image targets**: When `scanner.name == "trivy"`, validated OCI image references (e.g., `alpine:3.19 (alpine 3.19.1)`, `localhost:5000/org/app:1.2.3`, `python:3.11-slim (debian 12.5)`, `app:latest`) checked via `_is_safe_oci_image_ref()` are preserved verbatim and skip filesystem path normalization and symlink resolution. Invalid URI schemes, percent-encoding, null bytes, and `..` segments are still rejected.
+4. **Symlink resolution (off by default)**: Untrusted scan reports must never trigger host filesystem probes. `resolve_symlinks` defaults to `False` in `dedupe.py` and is not turned on automatically by the CLI. Callers opting into `resolve_symlinks=True` programmatically must supply an explicit absolute `repo_root`; targets resolving outside `repo_root` are rejected.
+5. **Line offsets**: `start_line`, `start_column`, and `end_line` are kept as exact positive integers. Line offsets are never fuzzy-matched, bucketed, or rounded, and a missing offset (`None`) never merges with an explicit line number (e.g., `1`).
+6. **Package and endpoint coordinates**: `purl`, `method`, and `endpoint` are preserved verbatim when present so distinct dependencies or HTTP routes in the same file never collapse.
 
 ## Deterministic Survivor Selection
 
@@ -29,6 +30,8 @@ When multiple findings share a dedupe key, candidates are ranked in this fixed o
 3. Lexicographically smallest `canonical_json(finding)`.
 
 If the winning finding lacks a non-empty `message` or `fingerprint` while a dropped duplicate in the same group provides one, the lexicographically smallest non-empty value is backfilled deterministically. Backfilling never modifies `finding_id` because `message` and `fingerprint` are excluded from `finding_id` hashing.
+
+**Survivor normalization invariant**: When the winning finding's `location.path` differed from the normalized path (for example `src\app.py` or `file:///workspace/src/app.py` normalized to `src/app.py`), the survivor's `location.path` is updated to the normalized path and its `finding_id` is recomputed from the normalized location so both fields remain consistent.
 
 ## Extension Metadata and Idempotence
 

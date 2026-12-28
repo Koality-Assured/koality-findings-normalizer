@@ -50,8 +50,11 @@ SUPPORTED_DIALECTS = tuple(_PARSERS.keys())
 
 
 def _read_input(path_arg: str) -> str:
-    """Read UTF-8 input from file path or stdin ('-')."""
+    """Read UTF-8 input from file path or binary stdin ('-')."""
     if path_arg == "-":
+        buf = getattr(sys.stdin, "buffer", None)
+        if buf is not None:
+            return buf.read().decode("utf-8")
         return sys.stdin.read()
     path = Path(path_arg)
     if not path.exists() or not path.is_file():

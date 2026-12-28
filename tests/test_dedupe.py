@@ -24,6 +24,7 @@ from findings_normalizer.dedupe import (
     dedupe_envelope_with_stats,
     dedupe_findings,
 )
+from findings_normalizer.parsers.trivy import parse_trivy_dict
 from findings_normalizer.schema import (
     build_envelope,
     compute_evidence_hash,
@@ -191,6 +192,32 @@ def test_path_normalization_merges_equivalent_paths_and_handles_symlinks(
     assert stats.input_count == 4
     assert stats.removed == 3
     assert len(deduped) == 1
+    assert deduped[0]["location"]["path"] == "src/app.py"
+    assert deduped[0]["finding_id"] == f_posix["finding_id"]
+
+    # MAJOR-2: even when winner originally had an unnormalized path, survivor
+    # location.path is normalized and finding_id is recomputed consistently.
+    f_win_unnorm = _make_finding(
+        path="src\\app.py", severity="critical", confidence="high"
+    )
+    f_lose_norm = _make_finding(path="src/app.py", severity="low", confidence="low")
+    norm_out, norm_stats = dedupe_findings(
+        [f_win_unnorm, f_lose_norm], repo_root="/workspace"
+    )
+    assert norm_stats.removed == 1
+    assert norm_out[0]["severity"] == "critical"
+    assert norm_out[0]["location"]["path"] == "src/app.py"
+    assert norm_out[0]["finding_id"] == compute_finding_id(
+        scanner_name=norm_out[0]["scanner"]["name"],
+        rule_id=norm_out[0]["rule_id"],
+        rule_version=norm_out[0]["rule_version"],
+        location=norm_out[0]["location"],
+        evidence_hash=norm_out[0]["evidence_hash"],
+    )
+    assert norm_out[0]["finding_id"] != f_win_unnorm["finding_id"]
+    re_out, re_stats = dedupe_findings(norm_out, repo_root="/workspace")
+    assert re_stats.removed == 0
+    assert re_out == norm_out
 
     # resolve_symlinks=True requires explicit repo_root.
     with pytest.raises(ValueError, match="requires an explicit repo_root"):
@@ -556,4 +583,165 @@ def test_cli_raw_utf8_lf_stdout_subprocess_under_cp1252(tmp_path: Path) -> None:
 
     parsed = json.loads(proc.stdout.decode("utf-8"))
     assert parsed["findings"][0]["message"] == "Non-ASCII café — résumé 日本語"
+    assert validate_envelope(parsed) == []
+
+
+def test_trivy_oci_image_targets_dedupe_unit_and_cli(tmp_path: Path, capsys) -> None:
+    oci_targets = [
+        "alpine:3.19 (alpine 3.19.1)",
+        "localhost:5000/org/app:1.2.3",
+        "python:3.11-slim (debian 12.5)",
+        "app:latest",
+    ]
+    trivy_doc = {
+        "SchemaVersion": 2,
+        "Metadata": {"Version": "0.72.0"},
+        "Results": [
+            {
+                "Target": target,
+                "Class": "os-pkgs",
+                "Type": "alpine",
+                "Vulnerabilities": [
+                    {
+                        "VulnerabilityID": f"CVE-2026-090{idx}",
+                        "PkgName": "busybox",
+                        "InstalledVersion": "1.36.0",
+                        "Severity": "HIGH",
+                        "Title": f"Synthetic OCI vuln for {target}",
+                        "PkgIdentifier": {
+                            "PURL": f"pkg:apk/alpine/busybox@1.36.0-{idx}"
+                        },
+                    }
+                ],
+            }
+            for idx, target in enumerate(oci_targets)
+        ],
+    }
+
+    parsed_env = parse_trivy_dict(trivy_doc)
+    deduped_env, stats = dedupe_envelope_with_stats(parsed_env)
+    assert stats.input_count == 4
+    assert stats.removed == 0
+    assert {f["location"]["path"] for f in deduped_env["findings"]} == set(oci_targets)
+    assert validate_envelope(deduped_env) == []
+
+    # Invalid URI scheme must still be rejected by dedupe.
+    bad_env = copy.deepcopy(parsed_env)
+    bad_env["findings"][0]["location"]["path"] = "http://evil.example/image:latest"
+    with pytest.raises(ValueError):
+        dedupe_envelope_with_stats(bad_env)
+
+    # CLI end-to-end with duplicate OCI finding collapses cleanly.
+    dup_doc = copy.deepcopy(trivy_doc)
+    dup_doc["Results"].append(copy.deepcopy(trivy_doc["Results"][0]))
+    in_file = tmp_path / "trivy_oci.json"
+    out_file = tmp_path / "trivy_oci_deduped.json"
+    in_file.write_text(json.dumps(dup_doc), encoding="utf-8")
+
+    rc = main(
+        [
+            "--in",
+            "trivy",
+            str(in_file),
+            "--dedupe",
+            "--out",
+            str(out_file),
+        ]
+    )
+    assert rc == EXIT_OK
+    err = capsys.readouterr().err
+    assert "dedupe: input=5 removed=1 kept=4" in err
+    cli_env = json.loads(out_file.read_text(encoding="utf-8"))
+    assert cli_env[EXT_DEDUPE_INPUT_COUNT] == 5
+    assert cli_env[EXT_DEDUPE_REMOVED] == 1
+    assert {f["location"]["path"] for f in cli_env["findings"]} == set(oci_targets)
+    assert main(["validate", str(out_file)]) == EXIT_OK
+
+
+def test_cli_multi_input_same_scanner_dedupe(tmp_path: Path, capsys) -> None:
+    sarif_in = str(FIXTURES / "sarif_basic.sarif.json")
+    semgrep_in = str(FIXTURES / "semgrep_basic.json")
+    trivy_in = str(FIXTURES / "trivy_basic.json")
+    out_file = tmp_path / "merged_deduped.json"
+
+    rc = main(
+        [
+            "--in",
+            "sarif-2.1.0",
+            sarif_in,
+            "--in",
+            "sarif-2.1.0",
+            sarif_in,
+            "--in",
+            "semgrep",
+            semgrep_in,
+            "--in",
+            "trivy",
+            trivy_in,
+            "--repo-root",
+            "/workspace",
+            "--dedupe",
+            "--out",
+            str(out_file),
+        ]
+    )
+    assert rc == EXIT_OK
+    err = capsys.readouterr().err
+    assert "dedupe: input=17 removed=4 kept=13" in err
+
+    merged = json.loads(out_file.read_text(encoding="utf-8"))
+    assert merged["pack"]["name"] == "multi"
+    assert merged[EXT_DEDUPE_INPUT_COUNT] == 17
+    assert merged[EXT_DEDUPE_REMOVED] == 4
+    assert len(merged["findings"]) == 13
+    assert main(["validate", str(out_file)]) == EXIT_OK
+
+
+def test_cli_raw_utf8_stdin_subprocess_under_cp1252() -> None:
+    semgrep_doc = {
+        "version": "1.95.0",
+        "results": [
+            {
+                "check_id": "synthetic.utf8.stdin",
+                "path": "src/app.py",
+                "start": {"line": 2, "col": 1},
+                "end": {"line": 2, "col": 10},
+                "extra": {
+                    "message": "Stdin café — résumé 日本語",
+                    "severity": "WARNING",
+                    "lines": "label = 'résumé'",
+                    "metadata": {"confidence": "HIGH"},
+                },
+            }
+        ],
+    }
+    raw_stdin = json.dumps(semgrep_doc, ensure_ascii=False).encode("utf-8")
+
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "cp1252"
+    src_dir = str(TESTS_DIR.parent / "src")
+    env["PYTHONPATH"] = src_dir + (
+        os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+    )
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "findings_normalizer.cli",
+            "--in",
+            "semgrep",
+            "-",
+            "--out",
+            "-",
+        ],
+        input=raw_stdin,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == EXIT_OK, proc.stderr.decode("utf-8", errors="replace")
+    assert b"\r\n" not in proc.stdout
+    parsed = json.loads(proc.stdout.decode("utf-8"))
+    assert parsed["findings"][0]["message"] == "Stdin café — résumé 日本語"
     assert validate_envelope(parsed) == []

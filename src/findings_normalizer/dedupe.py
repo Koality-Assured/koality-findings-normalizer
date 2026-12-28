@@ -45,12 +45,18 @@ import copy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
-from findings_normalizer.parsers.sarif import normalize_path
+from findings_normalizer.parsers.sarif import _WINDOWS_DRIVE_RE, normalize_path
+from findings_normalizer.parsers.trivy import (
+    TRIVY_SCANNER_NAME,
+    _is_safe_oci_image_ref,
+)
 from findings_normalizer.schema import (
     _LOCATION_HASH_FIELDS,
     build_envelope,
     canonical_json,
+    compute_finding_id,
 )
 
 EXT_DEDUPE_INPUT_COUNT = "ext_normalizer_dedupe_input_count"
@@ -104,9 +110,44 @@ def _resolve_symlink_under_root(rel_path: str, repo_root: str) -> str:
     return posix_rel
 
 
+def _normalize_finding_path(
+    raw_path: str,
+    *,
+    scanner_name: str | None = None,
+    repo_root: str | None = None,
+    resolve_symlinks: bool = False,
+) -> str:
+    """Normalize a finding path, preserving validated Trivy OCI image targets."""
+    if "\x00" in raw_path:
+        raise ValueError(f"Path contains null byte: {raw_path!r}")
+
+    text = raw_path.strip()
+    if not text:
+        raise ValueError("Finding location.path must be a non-empty string")
+
+    decoded = unquote(text) if "%" in text else text
+    if "\x00" in decoded:
+        raise ValueError(f"Path contains null byte: {raw_path!r}")
+
+    if (
+        scanner_name == TRIVY_SCANNER_NAME
+        and not text.lower().startswith("file://")
+        and not _WINDOWS_DRIVE_RE.match(decoded)
+        and ":" in decoded
+        and _is_safe_oci_image_ref(text)
+    ):
+        return text
+
+    norm_path = normalize_path(raw_path, repo_root=repo_root)
+    if resolve_symlinks and repo_root is not None:
+        norm_path = _resolve_symlink_under_root(norm_path, repo_root)
+    return norm_path
+
+
 def normalize_dedupe_location(
     location: dict[str, Any],
     *,
+    scanner_name: str | None = None,
     repo_root: str | None = None,
     resolve_symlinks: bool = False,
 ) -> dict[str, Any]:
@@ -118,9 +159,12 @@ def normalize_dedupe_location(
     if not isinstance(raw_path, str) or not raw_path.strip():
         raise ValueError("Finding location.path must be a non-empty string")
 
-    norm_path = normalize_path(raw_path, repo_root=repo_root)
-    if resolve_symlinks and repo_root is not None:
-        norm_path = _resolve_symlink_under_root(norm_path, repo_root)
+    norm_path = _normalize_finding_path(
+        raw_path,
+        scanner_name=scanner_name,
+        repo_root=repo_root,
+        resolve_symlinks=resolve_symlinks,
+    )
 
     normalized: dict[str, Any] = {"path": norm_path}
     for key in _LOCATION_HASH_FIELDS:
@@ -142,13 +186,15 @@ def dedupe_key(
     Key tuple:
         ``(scanner.name, rule_id, rule_version, canonical_json(normalized_location), evidence_hash)``
     """
+    scanner_name = finding["scanner"]["name"]
     loc = normalize_dedupe_location(
         finding["location"],
+        scanner_name=scanner_name,
         repo_root=repo_root,
         resolve_symlinks=resolve_symlinks,
     )
     return (
-        finding["scanner"]["name"],
+        scanner_name,
         finding["rule_id"],
         finding["rule_version"],
         canonical_json(loc),
@@ -163,8 +209,18 @@ def _survivor_sort_key(finding: dict[str, Any]) -> tuple[int, int, str]:
     return (-severity_rank, -confidence_rank, canonical_json(finding))
 
 
-def _select_survivor(group: list[dict[str, Any]]) -> dict[str, Any]:
-    """Select the deterministic winning finding from a duplicate collision group."""
+def _select_survivor(
+    group: list[dict[str, Any]],
+    *,
+    normalized_path: str,
+) -> dict[str, Any]:
+    """Select the deterministic winning finding from a duplicate collision group.
+
+    When the winning finding's ``location.path`` differs from ``normalized_path``
+    (for example ``src\\app.py`` or ``file:///workspace/src/app.py`` normalized to
+    ``src/app.py``), updates ``location.path`` and recomputes ``finding_id`` so
+    both remain consistent.
+    """
     ordered = sorted(group, key=_survivor_sort_key)
     winner = copy.deepcopy(ordered[0])
 
@@ -189,6 +245,16 @@ def _select_survivor(group: list[dict[str, Any]]) -> dict[str, Any]:
             fingerprints.sort(key=canonical_json)
             winner["fingerprint"] = copy.deepcopy(fingerprints[0])
 
+    if winner["location"]["path"] != normalized_path:
+        winner["location"]["path"] = normalized_path
+        winner["finding_id"] = compute_finding_id(
+            scanner_name=winner["scanner"]["name"],
+            rule_id=winner["rule_id"],
+            rule_version=winner["rule_version"],
+            location=winner["location"],
+            evidence_hash=winner["evidence_hash"],
+        )
+
     return winner
 
 
@@ -208,16 +274,33 @@ def dedupe_findings(
     resolve_symlinks: bool = False,
 ) -> tuple[list[dict[str, Any]], DedupeStats]:
     """Collapse exact within-run duplicate findings deterministically."""
-    groups: dict[tuple[str, str, str | None, str, str], list[dict[str, Any]]] = {}
+    groups: dict[
+        tuple[str, str, str | None, str, str], tuple[str, list[dict[str, Any]]]
+    ] = {}
     for finding in findings:
-        key = dedupe_key(
-            finding,
+        scanner_name = finding["scanner"]["name"]
+        norm_loc = normalize_dedupe_location(
+            finding["location"],
+            scanner_name=scanner_name,
             repo_root=repo_root,
             resolve_symlinks=resolve_symlinks,
         )
-        groups.setdefault(key, []).append(finding)
+        key = (
+            scanner_name,
+            finding["rule_id"],
+            finding["rule_version"],
+            canonical_json(norm_loc),
+            finding["evidence_hash"],
+        )
+        if key not in groups:
+            groups[key] = (norm_loc["path"], [finding])
+        else:
+            groups[key][1].append(finding)
 
-    survivors = [_select_survivor(group) for group in groups.values()]
+    survivors = [
+        _select_survivor(group, normalized_path=norm_path)
+        for norm_path, group in groups.values()
+    ]
     sorted_survivors = _sort_findings(survivors)
     stats = DedupeStats(
         input_count=len(findings),
