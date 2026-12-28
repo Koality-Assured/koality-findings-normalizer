@@ -12,9 +12,10 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from findings_normalizer import __version__
+from findings_normalizer.dedupe import dedupe_envelope_with_stats
 from findings_normalizer.packs import PackError
 from findings_normalizer.parsers.checkov import CHECKOV_DIALECT, parse_checkov_text
 from findings_normalizer.parsers.sarif import (
@@ -25,6 +26,7 @@ from findings_normalizer.parsers.sarif import (
 from findings_normalizer.parsers.semgrep import SEMGREP_DIALECT, parse_semgrep_text
 from findings_normalizer.parsers.trivy import TRIVY_DIALECT, parse_trivy_text
 from findings_normalizer.schema import (
+    build_envelope,
     normalize_rfc3339_utc,
     serialize_envelope,
     strict_json_loads,
@@ -34,6 +36,9 @@ from findings_normalizer.schema import (
 EXIT_OK = 0
 EXIT_USAGE_ERROR = 2
 EXIT_INPUT_ERROR = 3
+MULTI_PACK_NAME = "multi"
+MULTI_PACK_VERSION = "0.1.0"
+EXT_NORMALIZER_PACKS = "ext_normalizer_packs"
 
 _PARSERS = {
     SARIF_DIALECT: parse_sarif_text,
@@ -55,14 +60,64 @@ def _read_input(path_arg: str) -> str:
 
 
 def _write_output(path_arg: str | None, content: str) -> None:
-    """Write deterministic LF UTF-8 output to file path or stdout."""
+    """Write deterministic raw UTF-8 LF output to file path or binary stdout."""
+    normalized = content.replace("\r\n", "\n")
     if path_arg is None or path_arg == "-":
-        sys.stdout.write(content)
+        buf = getattr(sys.stdout, "buffer", None)
+        if buf is not None:
+            buf.write(normalized.encode("utf-8"))
+            buf.flush()
+        else:
+            sys.stdout.write(normalized)
+            sys.stdout.flush()
         return
     out_path = Path(path_arg)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8", newline="\n") as fh:
-        fh.write(content)
+        fh.write(normalized)
+
+
+def _is_option_token(token: str) -> bool:
+    """Return True if token looks like a CLI option rather than a file path or '-'."""
+    return token != "-" and token.startswith("-")
+
+
+def _extract_in_specs(
+    argv: Sequence[str],
+) -> tuple[list[tuple[str, str | None]], list[str], str | None]:
+    """Extract repeatable ``--in <dialect> [file]`` specs while preserving remaining args."""
+    in_specs: list[tuple[str, str | None]] = []
+    remaining: list[str] = []
+    idx = 0
+    total = len(argv)
+    while idx < total:
+        token = argv[idx]
+        if token == "--":
+            remaining.extend(argv[idx:])
+            break
+        if token == "--in":
+            if idx + 1 >= total or _is_option_token(argv[idx + 1]):
+                return [], [], "option --in requires a dialect argument"
+            dialect = argv[idx + 1]
+            idx += 2
+            paired_path: str | None = None
+            if idx < total and not _is_option_token(argv[idx]):
+                paired_path = argv[idx]
+                idx += 1
+            in_specs.append((dialect, paired_path))
+            continue
+        if token.startswith("--in="):
+            dialect = token.split("=", 1)[1]
+            idx += 1
+            paired_path = None
+            if idx < total and not _is_option_token(argv[idx]):
+                paired_path = argv[idx]
+                idx += 1
+            in_specs.append((dialect, paired_path))
+            continue
+        remaining.append(token)
+        idx += 1
+    return in_specs, remaining, None
 
 
 def _cmd_validate(argv: Sequence[str]) -> int:
@@ -104,7 +159,8 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="koality-normalizer",
         description=(
-            "Normalize scanner output into deterministic findings envelope v0 JSON. "
+            "Normalize one or more scanner outputs into deterministic findings envelope v0 JSON. "
+            "Pass multiple '--in <dialect> <file>' pairs to merge into a single envelope. "
             "Use 'koality-normalizer validate <file>' to validate an envelope against the frozen v0 schema."
         ),
     )
@@ -114,22 +170,15 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
         version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
-        "--in",
-        dest="dialect",
-        required=True,
-        choices=SUPPORTED_DIALECTS,
-        help="Input scanner output dialect.",
-    )
-    parser.add_argument(
         "input_pos",
         nargs="?",
-        help="Path to scanner output file ('-' for stdin).",
+        help="Path to scanner output file ('-' for stdin) for single-input mode.",
     )
     parser.add_argument(
         "--in-file",
         dest="input_flag",
         default=None,
-        help="Alternative flag to specify input file path ('-' for stdin).",
+        help="Alternative flag to specify input file path ('-' for stdin) for single-input mode.",
     )
     parser.add_argument(
         "--out",
@@ -152,19 +201,77 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
             "When omitted, derived deterministically from run scan_time or 1970-01-01T00:00:00Z."
         ),
     )
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--dedupe",
+        dest="dedupe",
+        action="store_true",
+        help=(
+            "Collapse exact within-run duplicates keyed on "
+            "(scanner.name, rule_id, rule_version, normalized location, evidence_hash). "
+            "Cross-scanner dedupe is strictly off at v0."
+        ),
+    )
+    in_specs, remaining_argv, extract_error = _extract_in_specs(argv)
+    if extract_error is not None:
+        parser.error(extract_error)
 
-    if args.input_pos and args.input_flag:
-        print(
-            "error: specify input file either positionally or via --in-file, not both",
-            file=sys.stderr,
+    args = parser.parse_args(remaining_argv)
+
+    if not in_specs:
+        parser.error("the following arguments are required: --in")
+
+    for dialect, _ in in_specs:
+        if dialect not in _PARSERS:
+            choices = ", ".join(repr(d) for d in SUPPORTED_DIALECTS)
+            parser.error(
+                f"argument --in: invalid choice: {dialect!r} (choose from {choices})"
+            )
+
+    resolved_inputs: list[tuple[str, str]] = []
+    if len(in_specs) == 1:
+        dialect, paired_path = in_specs[0]
+        if paired_path is not None and (args.input_pos or args.input_flag):
+            print(
+                "error: specify input file once per --in (do not combine with extra positional or --in-file)",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE_ERROR
+        if args.input_pos and args.input_flag:
+            print(
+                "error: specify input file either positionally or via --in-file, not both",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE_ERROR
+        input_path = (
+            paired_path
+            if paired_path is not None
+            else (args.input_pos if args.input_pos is not None else args.input_flag)
         )
-        return EXIT_USAGE_ERROR
-
-    input_path = args.input_pos if args.input_pos is not None else args.input_flag
-    if input_path is None:
-        print("error: missing input file (use '-' for stdin)", file=sys.stderr)
-        return EXIT_USAGE_ERROR
+        if input_path is None:
+            print("error: missing input file (use '-' for stdin)", file=sys.stderr)
+            return EXIT_USAGE_ERROR
+        resolved_inputs.append((dialect, input_path))
+    else:
+        if args.input_pos or args.input_flag:
+            print(
+                "error: when passing multiple --in flags, pair each --in with its own input file",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE_ERROR
+        stdin_count = 0
+        for dialect, paired_path in in_specs:
+            if paired_path is None:
+                print(
+                    f"error: missing input file for '--in {dialect}'",
+                    file=sys.stderr,
+                )
+                return EXIT_USAGE_ERROR
+            if paired_path == "-":
+                stdin_count += 1
+            resolved_inputs.append((dialect, paired_path))
+        if stdin_count > 1:
+            print("error: stdin ('-') may only be used once", file=sys.stderr)
+            return EXIT_USAGE_ERROR
 
     ingested_at: str | None = None
     if args.ingested_at is not None:
@@ -174,25 +281,63 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
             print(f"error: invalid --ingested-at timestamp: {exc}", file=sys.stderr)
             return EXIT_USAGE_ERROR
 
-    try:
-        raw_text = _read_input(input_path)
-    except FileNotFoundError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_USAGE_ERROR
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"error: failed to read input: {exc}", file=sys.stderr)
-        return EXIT_INPUT_ERROR
+    parsed_envelopes: list[dict[str, Any]] = []
+    for dialect, input_path in resolved_inputs:
+        try:
+            raw_text = _read_input(input_path)
+        except FileNotFoundError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_USAGE_ERROR
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"error: failed to read input: {exc}", file=sys.stderr)
+            return EXIT_INPUT_ERROR
 
-    parse_fn = _PARSERS[args.dialect]
-    try:
-        envelope = parse_fn(
-            raw_text,
-            repo_root=args.repo_root,
-            ingested_at=ingested_at,
+        parse_fn = _PARSERS[dialect]
+        try:
+            parsed_envelopes.append(
+                parse_fn(
+                    raw_text,
+                    repo_root=args.repo_root,
+                    ingested_at=ingested_at,
+                )
+            )
+        except (ParseError, PackError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_INPUT_ERROR
+
+    if len(parsed_envelopes) == 1:
+        envelope = parsed_envelopes[0]
+    else:
+        merged_findings: list[dict[str, Any]] = []
+        packs_seen: dict[tuple[str, str], dict[str, str]] = {}
+        for env in parsed_envelopes:
+            merged_findings.extend(env["findings"])
+            pack_info = env["pack"]
+            pack_key = (pack_info["name"], pack_info["version"])
+            packs_seen[pack_key] = {
+                "name": pack_info["name"],
+                "version": pack_info["version"],
+            }
+        envelope = build_envelope(
+            pack_name=MULTI_PACK_NAME,
+            pack_version=MULTI_PACK_VERSION,
+            findings=merged_findings,
         )
-    except (ParseError, PackError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_INPUT_ERROR
+        envelope[EXT_NORMALIZER_PACKS] = [packs_seen[key] for key in sorted(packs_seen)]
+
+    if args.dedupe:
+        try:
+            envelope, stats = dedupe_envelope_with_stats(
+                envelope,
+                repo_root=args.repo_root,
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_INPUT_ERROR
+        print(
+            f"dedupe: input={stats.input_count} removed={stats.removed} kept={stats.kept}",
+            file=sys.stderr,
+        )
 
     schema_errors = validate_envelope(envelope)
     if schema_errors:
