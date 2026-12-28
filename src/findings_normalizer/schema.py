@@ -244,4 +244,24 @@ def validate_envelope(
     for err in validator.iter_errors(data):
         json_path = ".".join(str(part) for part in err.absolute_path) or "$"
         errors.append(f"{json_path}: {err.message}")
+    if isinstance(data, dict) and isinstance(data.get("findings"), list):
+        for idx, finding in enumerate(data["findings"]):
+            if not isinstance(finding, dict):
+                continue
+            location = finding.get("location")
+            if not isinstance(location, dict):
+                continue
+            start_line = location.get("start_line")
+            end_line = location.get("end_line")
+            if (
+                isinstance(start_line, int)
+                and not isinstance(start_line, bool)
+                and isinstance(end_line, int)
+                and not isinstance(end_line, bool)
+                and end_line < start_line
+            ):
+                errors.append(
+                    f"findings.{idx}.location.end_line: "
+                    f"end_line ({end_line}) must be >= start_line ({start_line})"
+                )
     return sorted(errors)

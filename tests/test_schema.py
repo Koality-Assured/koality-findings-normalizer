@@ -124,6 +124,13 @@ def test_dependency_and_endpoint_locations_without_start_line() -> None:
     bad_line["findings"][0]["location"]["start_line"] = 0
     assert validate_envelope(bad_line) != []
 
+    # end_line < start_line fails explicit range validation.
+    bad_range = _sample_envelope()
+    bad_range["findings"][0]["location"]["start_line"] = 10
+    bad_range["findings"][0]["location"]["end_line"] = 5
+    errors = validate_envelope(bad_range)
+    assert any("end_line (5) must be >= start_line (10)" in e for e in errors)
+
 
 def test_ext_fields_allowed_and_tight_regex_enforced() -> None:
     env = _sample_envelope()

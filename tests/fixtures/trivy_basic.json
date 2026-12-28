@@ -1,0 +1,82 @@
+{
+  "SchemaVersion": 2,
+  "CreatedAt": "2026-12-28T14:30:00.500000Z",
+  "ArtifactName": ".",
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "requirements.txt",
+      "Class": "lang-pkgs",
+      "Type": "pip",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2026-0101",
+          "PkgName": "example-http",
+          "InstalledVersion": "1.2.3",
+          "FixedVersion": "1.2.4",
+          "Severity": "CRITICAL",
+          "Title": "Synthetic request smuggling issue in example-http",
+          "PkgIdentifier": {
+            "PURL": "pkg:pypi/example-http@1.2.3",
+            "UID": "synthetic-uid-001"
+          }
+        },
+        {
+          "VulnerabilityID": "CVE-2026-0102",
+          "PkgName": "example-parser",
+          "InstalledVersion": "0.4.0",
+          "Severity": "UNKNOWN",
+          "Description": "Synthetic unassigned severity vulnerability.",
+          "PkgIdentifier": {
+            "PURL": "pkg:pypi/example-parser@0.4.0"
+          }
+        },
+        {
+          "VulnerabilityID": "CVE-2026-0103",
+          "PkgName": "example-util",
+          "InstalledVersion": "2.0.0",
+          "Severity": "LOW",
+          "Title": "Synthetic low-severity issue without PURL"
+        }
+      ]
+    },
+    {
+      "Target": "Dockerfile",
+      "Class": "config",
+      "Type": "dockerfile",
+      "Misconfigurations": [
+        {
+          "ID": "AVD-DS-0002",
+          "AVDID": "AVD-DS-0002",
+          "Title": "Image user should not be root",
+          "Message": "Specify at least 1 USER command in Dockerfile with non-root user as argument",
+          "Severity": "HIGH",
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "Dockerfile",
+            "Provider": "Dockerfile",
+            "Service": "dockerfile",
+            "StartLine": 12,
+            "EndLine": 13,
+            "Code": {
+              "Lines": [
+                { "Number": 11, "Content": "WORKDIR /app", "IsCause": false },
+                { "Number": 12, "Content": "USER root", "IsCause": true }
+              ]
+            }
+          }
+        },
+        {
+          "ID": "AVD-DS-0099",
+          "Title": "Synthetic custom severity misconfiguration",
+          "Severity": "BESPOKE",
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "StartLine": 3,
+            "EndLine": 3
+          }
+        }
+      ]
+    }
+  ]
+}
