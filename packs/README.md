@@ -9,7 +9,7 @@ All packs preserve the scanner's raw value in `severity_raw` whenever declared. 
 | Pack file | CLI `--in` | `output_dialect` | Pack version | Default `dialect_version` | Default confidence |
 | --- | --- | --- | --- | --- | --- |
 | [`semgrep.json`](semgrep.json) | `semgrep` | `semgrep-json` | `0.1.0` | `1` | `medium` |
-| [`trivy.json`](trivy.json) | `trivy` | `trivy-json` | `0.1.0` | `2` | `medium` |
+| [`trivy.json`](trivy.json) | `trivy` | `trivy-json` | `0.1.0` | `unknown` | `medium` |
 | [`checkov.json`](checkov.json) | `checkov` | `checkov-json` | `0.1.0` | `unknown` | `medium` |
 
 ## Severity Mapping Tables (with Per-Cell Source Citations)

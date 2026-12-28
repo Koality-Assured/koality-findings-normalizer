@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import posixpath
 import re
 from typing import Any
 from urllib.parse import unquote
@@ -28,14 +27,103 @@ from findings_normalizer.schema import (
 
 TRIVY_DIALECT = "trivy"
 TRIVY_SCANNER_NAME = "trivy"
-_DANGEROUS_SCHEME_RE = re.compile(
-    r"^(?:javascript|data|vbscript|http|https|ftp|ssh):", re.IGNORECASE
+_BLOCKED_URI_SCHEMES = frozenset(
+    {
+        "about",
+        "data",
+        "dict",
+        "expect",
+        "file",
+        "ftp",
+        "ftps",
+        "glob",
+        "gopher",
+        "http",
+        "https",
+        "jar",
+        "javascript",
+        "ldap",
+        "ldaps",
+        "mailto",
+        "phar",
+        "php",
+        "sftp",
+        "ssh",
+        "tel",
+        "telnet",
+        "urn",
+        "vbscript",
+        "ws",
+        "wss",
+        "zip",
+    }
 )
-_OCI_TAG_COLON_RE = re.compile(r"^[A-Za-z0-9._/\-]+:[^/\s]+(?:\s+\([^)]+\))?$")
+_SINGLE_LETTER_PREFIX_RE = re.compile(r"^[A-Za-z]:")
+_OCI_IMAGE_REF_RE = re.compile(
+    r"^(?:(?P<registry>[A-Za-z0-9][A-Za-z0-9.-]+:[0-9]{1,5})/)?"
+    r"(?P<repo>[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)"
+    r"(?::(?P<tag>[A-Za-z0-9_][A-Za-z0-9._-]{0,127})|@sha256:[0-9a-f]{64})"
+    r"(?: \((?P<os_suffix>[A-Za-z0-9][A-Za-z0-9 ._-]*)\))?$"
+)
 
 
 class TrivyParseError(ParseError):
     """Raised when input is not valid Trivy JSON output or contains unsafe paths."""
+
+
+def _first_non_empty_str(*values: Any) -> str | None:
+    for val in values:
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _is_safe_oci_image_ref(text: str) -> bool:
+    """Strictly validate an OCI image reference with optional Trivy OS suffix.
+
+    Rejects percent-encoding, backslashes, Windows drive prefixes, URI schemes,
+    empty/dot/dot-dot segments, and '..' anywhere in repo segments, tags, or suffix.
+    """
+    if (
+        "%" in text
+        or "\\" in text
+        or "://" in text
+        or text.startswith("/")
+        or _NETWORK_DOUBLE_SLASH_RE.match(text)
+        or _WINDOWS_DRIVE_RE.match(text)
+        or _SINGLE_LETTER_PREFIX_RE.match(text)
+    ):
+        return False
+
+    if ":" in text:
+        prefix = text.split(":", 1)[0].lower()
+        if prefix in _BLOCKED_URI_SCHEMES:
+            return False
+
+    match = _OCI_IMAGE_REF_RE.match(text)
+    if match is None:
+        return False
+
+    registry = match.group("registry")
+    if registry is not None:
+        reg_host = registry.split(":", 1)[0]
+        if ".." in reg_host or reg_host.startswith(".") or reg_host.endswith("."):
+            return False
+
+    repo = match.group("repo")
+    for seg in repo.split("/"):
+        if seg in ("", ".", "..") or ".." in seg:
+            return False
+
+    tag = match.group("tag")
+    if tag is not None and ".." in tag:
+        return False
+
+    os_suffix = match.group("os_suffix")
+    if os_suffix is not None and ".." in os_suffix:
+        return False
+
+    return True
 
 
 def _normalize_trivy_path(
@@ -54,21 +142,17 @@ def _normalize_trivy_path(
     if "\x00" in decoded:
         raise TrivyParseError(f"Path contains null byte: {raw!r}")
 
-    if allow_image_ref and not (
-        text.lower().startswith("file://")
-        or text.startswith("/")
-        or text.startswith("\\")
-        or _WINDOWS_DRIVE_RE.match(text)
+    if (
+        allow_image_ref
+        and not text.lower().startswith("file://")
+        and not _WINDOWS_DRIVE_RE.match(decoded)
+        and ":" in decoded
     ):
-        if decoded.startswith("\\\\") or _NETWORK_DOUBLE_SLASH_RE.match(decoded):
-            raise TrivyParseError(f"Unsupported UNC/network path: {raw!r}")
-        if _DANGEROUS_SCHEME_RE.match(decoded):
-            raise TrivyParseError(f"Unsupported URI scheme in target: {raw!r}")
-        if _OCI_TAG_COLON_RE.match(decoded) and "://" not in decoded:
-            cleaned = posixpath.normpath(decoded.replace("\\", "/"))
-            if cleaned in ("", ".") or cleaned == ".." or cleaned.startswith("../"):
-                raise TrivyParseError(f"Path traversal rejected in target: {raw!r}")
-            return cleaned
+        if _is_safe_oci_image_ref(text):
+            return text
+        raise TrivyParseError(
+            f"Unsupported URI scheme or invalid OCI image target: {raw!r}"
+        )
 
     try:
         return normalize_path(raw, repo_root=repo_root)
@@ -224,13 +308,13 @@ def _parse_misconfiguration(
     res_idx: int,
     mc_idx: int,
 ) -> dict[str, Any]:
-    raw_rule_id = misconfig.get("ID") or misconfig.get("AVDID")
-    if not isinstance(raw_rule_id, str) or not raw_rule_id.strip():
+    raw_rule_id = _first_non_empty_str(misconfig.get("ID"), misconfig.get("AVDID"))
+    if raw_rule_id is None:
         raise TrivyParseError(
             f"Trivy Results[{res_idx}].Misconfigurations[{mc_idx}].ID "
             "must be a non-empty string"
         )
-    rule_id = raw_rule_id.strip()
+    rule_id = raw_rule_id
 
     location: dict[str, Any] = {"path": target_path}
     cause_meta = misconfig.get("CauseMetadata")
@@ -318,9 +402,9 @@ def parse_trivy_dict(
     dialect_version = active_pack.default_dialect_version
     if "SchemaVersion" in data:
         schema_ver = data["SchemaVersion"]
-        if isinstance(schema_ver, bool) or schema_ver != 2:
+        if type(schema_ver) is not int or schema_ver != 2:
             raise TrivyParseError(
-                f"Unsupported Trivy SchemaVersion: {schema_ver!r} (expected 2)"
+                f"Unsupported Trivy SchemaVersion: {schema_ver!r} (expected integer 2)"
             )
         dialect_version = str(schema_ver)
 

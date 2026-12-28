@@ -3,6 +3,9 @@
   "CreatedAt": "2026-12-28T14:30:00.500000Z",
   "ArtifactName": ".",
   "ArtifactType": "filesystem",
+  "Metadata": {
+    "Version": "0.72.0"
+  },
   "Results": [
     {
       "Target": "requirements.txt",

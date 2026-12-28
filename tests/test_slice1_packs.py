@@ -126,10 +126,45 @@ def test_semgrep_severity_table_and_fields() -> None:
     assert by_rule["python.lang.security.audit.unsafe-eval"]["fingerprint"] == {
         "semgrepFingerprint": "a1b2c3d4e5f60001"
     }
-    # Semgrep placeholder sentinel "requires login" is not emitted as a real fingerprint.
+    # Semgrep placeholder sentinel "requires login" (case-insensitive) is skipped on both
+    # fingerprint and lines so distinct OSS findings do not collide on evidence_hash.
     assert "fingerprint" not in by_rule["python.lang.security.audit.weak-hash"]
     assert by_rule["python.lang.security.audit.weak-hash"]["rule_version"] == "1.2.0"
     assert by_rule["python.lang.security.audit.weak-hash"]["confidence"] == "low"
+
+    sentinel_doc = {
+        "version": "1.95.0",
+        "results": [
+            {
+                "check_id": "r1",
+                "path": "a.py",
+                "start": {"line": 1},
+                "extra": {
+                    "lines": " Requires Login ",
+                    "fingerprint": " REQUIRES LOGIN ",
+                },
+            },
+            {
+                "check_id": "r1",
+                "path": "a.py",
+                "start": {"line": 2},
+                "extra": {
+                    "lines": "requires login",
+                    "fingerprint": "requires login",
+                },
+            },
+        ],
+    }
+    sentinel_env = parse_semgrep_dict(sentinel_doc)
+    f_line1, f_line2 = sorted(
+        sentinel_env["findings"], key=lambda f: f["location"]["start_line"]
+    )
+    assert "fingerprint" not in f_line1
+    assert "fingerprint" not in f_line2
+    assert f_line1["evidence_hash"] != f_line2["evidence_hash"]
+    assert f_line1["evidence_hash"] == compute_evidence_hash(
+        rule_id="r1", location=f_line1["location"]
+    )
 
     # Line range invariant enforced.
     bad_range = {
@@ -195,37 +230,87 @@ def test_trivy_vulns_misconfigs_purl_and_image_targets() -> None:
         location=mc1["location"],
     )
 
-    # OCI image target with tag colon is accepted cleanly, while dangerous URI schemes are rejected.
-    oci_doc = {
-        "SchemaVersion": 2,
-        "Results": [
-            {
-                "Target": "alpine:3.19 (alpine 3.19.1)",
-                "Vulnerabilities": [
-                    {
-                        "VulnerabilityID": "CVE-2026-9999",
-                        "Severity": "MEDIUM",
-                    }
-                ],
-            }
-        ],
-    }
-    oci_env = parse_trivy_dict(oci_doc)
-    assert validate_envelope(oci_env) == []
-    assert oci_env["findings"][0]["location"]["path"] == "alpine:3.19 (alpine 3.19.1)"
+    # Valid OCI image refs (including registry:port/repo:tag and safe OS suffixes) pass.
+    for valid_target in (
+        "alpine:3.19 (alpine 3.19.1)",
+        "localhost:5000/org/app:1.2.3",
+        "registry.local:5000/app:1.0",
+        "registry.local:5000/app:1.0 (ubuntu 22.04)",
+        "docker.io/library/nginx@sha256:" + ("a" * 64),
+    ):
+        oci_doc = {
+            "SchemaVersion": 2,
+            "Results": [
+                {
+                    "Target": valid_target,
+                    "Vulnerabilities": [
+                        {"VulnerabilityID": "CVE-2026-9999", "Severity": "MEDIUM"}
+                    ],
+                }
+            ],
+        }
+        oci_env = parse_trivy_dict(oci_doc)
+        assert validate_envelope(oci_env) == []
+        assert oci_env["findings"][0]["location"]["path"] == valid_target
 
-    with pytest.raises(TrivyParseError, match="URI scheme"):
+    # Adversarial URI-scheme, backslash, Windows-drive, and traversal target bypasses MUST fail.
+    for bad_target in (
+        "https://example.com/file",
+        "http://example.com/file",
+        "file:passwd",
+        r"file:\etc\passwd",
+        r"file:\\server\share\a",
+        "%66ile:passwd",
+        "gopher:127.0.0.1:70",
+        "ldap:directory.local/dc=example",
+        "jar:http://example.com/a.jar",
+        r"a:..\..\etc\passwd",
+        r"C:..\..\etc\passwd",
+        r"foo:bar\baz",
+        "..:tag",
+        "a/b/../..:tag",
+        "foo:..",
+        "foo:a..b",
+        "alpine:3.19 (../etc/passwd)",
+        "alpine:3.19 (alpine..3)",
+        "localhost:5000/org/../app:1.2.3",
+        "%61lpine:3.19",
+    ):
+        with pytest.raises(TrivyParseError):
+            parse_trivy_dict(
+                {
+                    "SchemaVersion": 2,
+                    "Results": [{"Target": bad_target, "Vulnerabilities": []}],
+                }
+            )
+
+    # Non-OCI filesystem target still enforces --repo-root confinement.
+    with pytest.raises(TrivyParseError, match="escapes repository root"):
         parse_trivy_dict(
             {
                 "SchemaVersion": 2,
-                "Results": [
-                    {
-                        "Target": "https://example.com/file",
-                        "Vulnerabilities": [],
-                    }
-                ],
-            }
+                "Results": [{"Target": "/other/app.py", "Vulnerabilities": []}],
+            },
+            repo_root="/workspace",
         )
+
+    # Float SchemaVersion rejected; absent SchemaVersion reports "unknown".
+    with pytest.raises(TrivyParseError, match="SchemaVersion"):
+        parse_trivy_dict({"SchemaVersion": 2.0, "Results": []})
+    absent_ver_env = parse_trivy_dict(
+        {
+            "Results": [
+                {
+                    "Target": "Dockerfile",
+                    "Misconfigurations": [
+                        {"ID": "   ", "AVDID": "AVD-DS-FALLBACK", "Severity": "LOW"}
+                    ],
+                }
+            ]
+        }
+    )
+    assert absent_ver_env["findings"][0]["scanner"]["dialect_version"] == "unknown"
+    assert absent_ver_env["findings"][0]["rule_id"] == "AVD-DS-FALLBACK"
 
     with pytest.raises(TrivyParseError, match="EndLine"):
         parse_trivy_dict(
@@ -256,6 +341,22 @@ def test_checkov_single_multi_severity_and_line_bounds() -> None:
     assert pack.map_severity("NONE") == ("info", "NONE")
     assert pack.map_severity("UNKNOWN") == ("info", "UNKNOWN")
     assert pack.map_severity("CUSTOM_SEV") == ("info", "CUSTOM_SEV")
+
+    # Whitespace-only repo_file_path falls back cleanly to file_path.
+    fallback_env = parse_checkov_dict(
+        {
+            "results": {
+                "failed_checks": [
+                    {
+                        "check_id": "CKV_FB",
+                        "repo_file_path": "   ",
+                        "file_path": "/infra/fallback.tf",
+                    }
+                ]
+            }
+        }
+    )
+    assert fallback_env["findings"][0]["location"]["path"] == "infra/fallback.tf"
 
     with pytest.raises(CheckovParseError, match="file_line_range"):
         parse_checkov_dict(
@@ -306,3 +407,43 @@ def test_slice1_malformed_nan_and_deep_nesting_return_exit_3(
     empty_obj = tmp_path / f"{dialect}_empty.json"
     empty_obj.write_text("{}", encoding="utf-8")
     assert main(["--in", dialect, str(empty_obj)]) == EXIT_INPUT_ERROR
+
+
+def test_pack_name_mismatch_and_cli_pack_error_exit_3(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import findings_normalizer.packs as packs_mod
+
+    bad_pack = tmp_path / "semgrep.json"
+    bad_pack.write_text(
+        json.dumps(
+            {
+                "name": "wrong-name",
+                "version": "0.1.0",
+                "output_dialect": "semgrep-json",
+                "default_dialect_version": "1",
+                "severity_map": {},
+                "default_severity": "info",
+                "confidence_map": {},
+                "default_confidence": "medium",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(packs_mod, "_pack_path", lambda _name: bad_pack)
+    with pytest.raises(PackError, match="mismatch"):
+        load_pack("semgrep")
+
+    # CLI catches PackError and exits 3 instead of raising an uncaught traceback.
+    assert (
+        main(
+            [
+                "--in",
+                "semgrep",
+                str(FIXTURES / "semgrep_basic.json"),
+                "--repo-root",
+                "/workspace",
+            ]
+        )
+        == EXIT_INPUT_ERROR
+    )

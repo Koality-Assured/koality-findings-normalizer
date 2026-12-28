@@ -21,7 +21,7 @@
         "dialect_version": "2",
         "name": "trivy",
         "output_dialect": "trivy-json",
-        "version": "unknown"
+        "version": "0.72.0"
       },
       "severity": "info",
       "severity_raw": "UNKNOWN",
@@ -47,7 +47,7 @@
         "dialect_version": "2",
         "name": "trivy",
         "output_dialect": "trivy-json",
-        "version": "unknown"
+        "version": "0.72.0"
       },
       "severity": "info",
       "severity_raw": "BESPOKE",
@@ -71,7 +71,7 @@
         "dialect_version": "2",
         "name": "trivy",
         "output_dialect": "trivy-json",
-        "version": "unknown"
+        "version": "0.72.0"
       },
       "severity": "low",
       "severity_raw": "LOW",
@@ -97,7 +97,7 @@
         "dialect_version": "2",
         "name": "trivy",
         "output_dialect": "trivy-json",
-        "version": "unknown"
+        "version": "0.72.0"
       },
       "severity": "high",
       "severity_raw": "HIGH",
@@ -122,7 +122,7 @@
         "dialect_version": "2",
         "name": "trivy",
         "output_dialect": "trivy-json",
-        "version": "unknown"
+        "version": "0.72.0"
       },
       "severity": "critical",
       "severity_raw": "CRITICAL",

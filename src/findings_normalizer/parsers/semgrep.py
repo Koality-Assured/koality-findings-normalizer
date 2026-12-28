@@ -137,7 +137,13 @@ def parse_semgrep_dict(
         location = _extract_location(result, repo_root=repo_root)
 
         lines = extra_dict.get("lines")
-        snippet = lines if isinstance(lines, str) and lines else None
+        snippet = (
+            lines
+            if isinstance(lines, str)
+            and lines.strip()
+            and lines.strip().lower() != "requires login"
+            else None
+        )
 
         evidence_hash = compute_evidence_hash(
             snippet=snippet,
@@ -178,8 +184,10 @@ def parse_semgrep_dict(
             finding["severity_raw"] = severity_raw
 
         fp_val = extra_dict.get("fingerprint")
-        if isinstance(fp_val, str) and fp_val.strip() and fp_val != "requires login":
-            finding["fingerprint"] = {"semgrepFingerprint": fp_val.strip()}
+        if isinstance(fp_val, str):
+            fp_clean = fp_val.strip()
+            if fp_clean and fp_clean.lower() != "requires login":
+                finding["fingerprint"] = {"semgrepFingerprint": fp_clean}
 
         findings.append(finding)
 

@@ -151,7 +151,14 @@ def parse_checkov_dict(
                 )
             rule_id = raw_rule_id.strip()
 
-            raw_path = chk.get("repo_file_path") or chk.get("file_path")
+            raw_path = next(
+                (
+                    val
+                    for val in (chk.get("repo_file_path"), chk.get("file_path"))
+                    if isinstance(val, str) and val.strip()
+                ),
+                None,
+            )
             location: dict[str, Any] = {
                 "path": _normalize_checkov_path(raw_path, repo_root=repo_root)
             }

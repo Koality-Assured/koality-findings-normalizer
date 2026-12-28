@@ -116,6 +116,10 @@ def load_pack(pack_name: str) -> PackDefinition:
         raise PackError(f"Pack {pack_name!r} root must be a JSON object")
 
     name = _require_non_empty_str(data, "name", pack_name)
+    if name != pack_name:
+        raise PackError(
+            f"Pack name mismatch: requested {pack_name!r} but file declares {name!r}"
+        )
     version = _require_non_empty_str(data, "version", pack_name)
     output_dialect = _require_non_empty_str(data, "output_dialect", pack_name)
     default_dialect_version = _require_non_empty_str(

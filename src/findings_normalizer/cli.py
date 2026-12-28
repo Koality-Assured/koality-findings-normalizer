@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Sequence
 
 from findings_normalizer import __version__
+from findings_normalizer.packs import PackError
 from findings_normalizer.parsers.checkov import CHECKOV_DIALECT, parse_checkov_text
 from findings_normalizer.parsers.sarif import (
     SARIF_DIALECT,
@@ -189,7 +190,7 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
             repo_root=args.repo_root,
             ingested_at=ingested_at,
         )
-    except ParseError as exc:
+    except (ParseError, PackError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INPUT_ERROR
 
