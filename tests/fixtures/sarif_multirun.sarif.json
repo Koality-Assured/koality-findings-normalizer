@@ -1,0 +1,124 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "alpha-scan",
+          "version": "0.9.0",
+          "rules": [
+            {
+              "id": "ALPHA-10",
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "7.2"
+              }
+            }
+          ]
+        },
+        "extensions": [
+          {
+            "name": "alpha-extra-pack",
+            "rules": [
+              {
+                "id": "EXT-99",
+                "version": "3.0.0",
+                "defaultConfiguration": {
+                  "level": "note"
+                },
+                "properties": {
+                  "confidence": "high"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "results": [
+        {
+          "ruleIndex": 0,
+          "message": {
+            "text": "Primary location must be kept; secondary locations dropped."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "pkg/primary.py"
+                },
+                "region": {
+                  "startLine": 10,
+                  "endLine": 12,
+                  "snippet": {
+                    "text": "primary_sink(x)"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "pkg/secondary.py"
+                },
+                "region": {
+                  "startLine": 99
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "EXT-99",
+          "message": {
+            "text": "Rule resolved from tool.extensions."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "pkg/ext_target.py"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tool": {
+        "driver": {
+          "name": "beta-scan"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "BETA-01",
+          "level": "error",
+          "message": {
+            "markdown": "Finding in second run without driver version."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "service/handler.py"
+                },
+                "region": {
+                  "startLine": 25
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "betaHash": "deadbeef01"
+          }
+        }
+      ]
+    }
+  ]
+}

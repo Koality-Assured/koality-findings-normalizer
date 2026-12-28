@@ -1,0 +1,120 @@
+{
+  "engine": {
+    "name": "koality-findings-normalizer",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "findings": [
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "5e2f94a888bb3ad252048dd167b28b9f4f7011ffb2cf091c1d68dd5f1d040b78",
+      "finding_id": "0f21a088b4351cb5c09f2fb3791da75aa7300f6f91222e8cd08d5bcedbf4a5ac",
+      "fingerprint": {
+        "primaryLocationLineHash": "abc123def456:1",
+        "syntheticCustomFp": "fp-syn-001"
+      },
+      "location": {
+        "end_line": 44,
+        "path": "src/app.py",
+        "start_column": 5,
+        "start_line": 42
+      },
+      "message": "Synthetic unsafe deserialization call.",
+      "rule_id": "SYN-001",
+      "rule_version": "2.0.0",
+      "scanner": {
+        "dialect_version": "2.1.0",
+        "name": "synthetic-sast",
+        "output_dialect": "sarif-2.1.0",
+        "version": "1.4.2"
+      },
+      "severity": "critical",
+      "severity_raw": "9.3",
+      "timestamps": {
+        "ingested_at": "2026-12-28T12:01:30Z",
+        "scan_time": "2026-12-28T12:01:30Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "3270af53ee1f1b850a20914643a6581a0f266beeb8155132725ac81992180de9",
+      "finding_id": "a498ce5d9b743815c831f1e58b647f9bf399b6370842bbbc0cdc10f43139c2e2",
+      "location": {
+        "path": "config/settings.yaml",
+        "start_line": 7
+      },
+      "message": "Synthetic debug flag enabled.",
+      "rule_id": "SYN-003",
+      "rule_version": "1.1",
+      "scanner": {
+        "dialect_version": "2.1.0",
+        "name": "synthetic-sast",
+        "output_dialect": "sarif-2.1.0",
+        "version": "1.4.2"
+      },
+      "severity": "low",
+      "severity_raw": "note",
+      "timestamps": {
+        "ingested_at": "2026-12-28T12:01:30Z",
+        "scan_time": "2026-12-28T12:01:30Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "366377c3cbf114f07afc96bdf2cbd804cf54714ae87a598600e3909759615b8f",
+      "finding_id": "aac2026e977063299aef9c9e304dc01252a6a30c8e5da12802cb8a6b503dac40",
+      "location": {
+        "path": "docs/example.md",
+        "start_line": 3
+      },
+      "message": "Synthetic informational observation with unmapped raw level.",
+      "rule_id": "SYN-004",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "2.1.0",
+        "name": "synthetic-sast",
+        "output_dialect": "sarif-2.1.0",
+        "version": "1.4.2"
+      },
+      "severity": "info",
+      "severity_raw": "unknown-custom-level",
+      "timestamps": {
+        "ingested_at": "2026-12-28T12:01:30Z",
+        "scan_time": "2026-12-28T12:01:30Z"
+      }
+    },
+    {
+      "confidence": "low",
+      "envelope_version": "0",
+      "evidence_hash": "3abd49323b27bcc348bdad5a43e4ea5f105df4d0f70eb96ec77d03058c77764c",
+      "finding_id": "f092677382913ff06f046a7db07a4db4edb8c0f0f0a99fdcfafe998560763910",
+      "location": {
+        "path": "src/crypto/legacy.py",
+        "start_column": 12,
+        "start_line": 18
+      },
+      "message": "Synthetic weak hash usage.",
+      "rule_id": "SYN-002",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "2.1.0",
+        "name": "synthetic-sast",
+        "output_dialect": "sarif-2.1.0",
+        "version": "1.4.2"
+      },
+      "severity": "medium",
+      "severity_raw": "warning",
+      "timestamps": {
+        "ingested_at": "2026-12-20T13:30:00Z",
+        "scan_time": "2026-12-20T13:30:00Z"
+      }
+    }
+  ],
+  "pack": {
+    "name": "sarif-2.1.0",
+    "version": "0.1.0"
+  }
+}
