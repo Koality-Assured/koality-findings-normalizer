@@ -3,8 +3,12 @@
 Pack mapping notes:
 - Severity precedence:
   1. GitHub Code Scanning `properties["security-severity"]` numeric score (0.0-10.0):
+     must be a finite non-boolean number (or numeric string).
      >=9.0 -> critical, >=7.0 -> high, >=4.0 -> medium, >0.0 -> low, ==0.0 -> info.
-  2. SARIF `level` (from result, else rule `defaultConfiguration.level`):
+     Result-level only overrides rule-level when valid; invalid/out-of-range/non-finite/bool
+     values do not mask a valid rule-level score or level, and are preserved in
+     `severity_raw` when falling back to default `info`.
+  2. SARIF `level` (non-empty/non-whitespace from result, else rule `defaultConfiguration.level`):
      error -> high, warning -> medium, note -> low, none -> info.
   3. Absent or unmapped values default to `info` (never invented).
   Raw value is preserved in `severity_raw` whenever declared.
@@ -12,12 +16,19 @@ Pack mapping notes:
   1. `properties["precision"]` (result, else rule): very-high|high -> high, medium -> medium, low -> low.
   2. `properties["confidence"]` (result, else rule): high|medium|low (case-insensitive).
   3. Pack default when absent: `medium`.
+- Timestamps:
+  - `scan_time`: derived from run-level `invocations[].endTimeUtc` or `startTimeUtc`
+    (never from `result.provenance.firstDetectionTimeUtc`).
+  - `ingested_at`: explicit `--ingested-at`, else run-level `scan_time`, else
+    `1970-01-01T00:00:00Z`.
+  - Canonicalized to UTC uppercase `Z`; trailing fractional zeros stripped.
 - Locations: keeps the primary location (`locations[0]`) only per envelope v0 contract.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import posixpath
 import re
 from typing import Any
@@ -29,6 +40,7 @@ from findings_normalizer.schema import (
     compute_evidence_hash,
     compute_finding_id,
     normalize_rfc3339_utc,
+    strict_json_loads,
 )
 
 SARIF_DIALECT = "sarif-2.1.0"
@@ -52,6 +64,7 @@ _PRECISION_TO_CONFIDENCE: dict[str, str] = {
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:(?:[/\\]|$)")
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_NETWORK_DOUBLE_SLASH_RE = re.compile(r"^//[^/]")
 _MAX_BASE_ID_DEPTH = 16
 
 
@@ -59,13 +72,19 @@ class SarifParseError(ValueError):
     """Raised when input is not valid SARIF 2.1.0 or contains unsafe paths."""
 
 
+def _reject_null_byte(value: str, raw: str) -> None:
+    if "\x00" in value:
+        raise SarifParseError(f"Path contains null byte: {raw!r}")
+
+
 def _strip_file_uri_and_slashes(raw: str) -> tuple[str, bool]:
     """Convert file:// URI or filesystem path to POSIX slashes.
 
     Returns (normalized_posix_path, was_absolute).
+    Checks null bytes before and after percent-decoding, rejects UNC/network paths,
+    and rejects non-file URI schemes after percent-decoding.
     """
-    if "\x00" in raw:
-        raise SarifParseError(f"Path contains null byte: {raw!r}")
+    _reject_null_byte(raw, raw)
 
     text = raw.strip()
     if not text:
@@ -73,15 +92,17 @@ def _strip_file_uri_and_slashes(raw: str) -> tuple[str, bool]:
 
     if text.lower().startswith("file://"):
         parts = urlsplit(text)
-        # Reject unexpected non-local authority unless it's empty or localhost.
+        # Reject unexpected non-local authority unless empty, localhost, or drive-in-netloc.
         if parts.netloc and parts.netloc.lower() != "localhost":
-            # Windows UNC-style or drive-in-netloc like file://C:/foo
             if re.match(r"^[A-Za-z]:$", parts.netloc):
-                path_text = f"{parts.netloc}{unquote(parts.path)}"
+                decoded_path = unquote(parts.path)
+                _reject_null_byte(decoded_path, raw)
+                path_text = f"{parts.netloc}{decoded_path}"
             else:
                 raise SarifParseError(f"Unsupported file URI authority: {raw!r}")
         else:
             path_text = unquote(parts.path)
+            _reject_null_byte(path_text, raw)
         # file:///C:/repo/a.py -> path is /C:/repo/a.py
         if (
             len(path_text) >= 3
@@ -90,13 +111,17 @@ def _strip_file_uri_and_slashes(raw: str) -> tuple[str, bool]:
         ):
             path_text = path_text[1:]
     else:
-        # Percent-decode URI-encoded relative paths only if no backslash drive path
-        if _SCHEME_RE.match(text) and not _WINDOWS_DRIVE_RE.match(text):
+        if text.startswith("\\\\"):
+            raise SarifParseError(f"Unsupported UNC path: {raw!r}")
+        decoded = unquote(text) if "%" in text else text
+        _reject_null_byte(decoded, raw)
+        if decoded.startswith("\\\\") or _NETWORK_DOUBLE_SLASH_RE.match(decoded):
+            raise SarifParseError(f"Unsupported UNC/network path: {raw!r}")
+        if _SCHEME_RE.match(decoded) and not _WINDOWS_DRIVE_RE.match(decoded):
             raise SarifParseError(f"Unsupported URI scheme in artifact path: {raw!r}")
-        path_text = unquote(text) if "%" in text else text
+        path_text = decoded
 
     path_text = path_text.replace("\\", "/")
-    # Collapse duplicate slashes while preserving leading slash semantics
     is_abs = path_text.startswith("/") or bool(_WINDOWS_DRIVE_RE.match(path_text))
     path_text = re.sub(r"/+", "/", path_text)
     return path_text, is_abs
@@ -174,6 +199,14 @@ def _norm_abs_posix(path: str) -> str:
     return posixpath.normpath(path)
 
 
+def _validate_and_normalize_repo_root(repo_root: str) -> str:
+    """Normalize and require repo_root to be an absolute path."""
+    norm_root_raw, root_is_abs = _strip_file_uri_and_slashes(repo_root)
+    if not root_is_abs:
+        raise SarifParseError(f"repo_root must be an absolute path: {repo_root!r}")
+    return _norm_abs_posix(norm_root_raw).rstrip("/")
+
+
 def normalize_path(
     uri: str,
     *,
@@ -186,12 +219,18 @@ def normalize_path(
     Handles:
     - `uriBaseId` resolution via `originalUriBaseIds` (including `%SRCROOT%`).
     - `file://` URI unquoting and scheme stripping (POSIX and Windows drive paths).
+    - Null-byte rejection before and after percent-decoding.
+    - UNC/network path rejection (`file://server/...`, `\\\\server\\share`, `//server/...`).
     - Windows backslash to POSIX forward-slash conversion.
-    - Repo-root prefix stripping when `repo_root` is provided.
+    - Repo-root prefix stripping when `repo_root` is provided (must be absolute).
     - Rejects any `..` traversal escaping the relative root or `repo_root`.
     """
     if not isinstance(uri, str) or not uri.strip():
         raise SarifParseError("artifactLocation.uri must be a non-empty string")
+
+    norm_root: str | None = None
+    if repo_root is not None:
+        norm_root = _validate_and_normalize_repo_root(repo_root)
 
     raw_uri = uri.strip()
     if uri_base_id and original_uri_base_ids:
@@ -205,9 +244,7 @@ def normalize_path(
 
     if is_abs:
         norm_abs = _norm_abs_posix(posix_path)
-        if repo_root is not None:
-            norm_root_raw, _ = _strip_file_uri_and_slashes(repo_root)
-            norm_root = _norm_abs_posix(norm_root_raw).rstrip("/")
+        if norm_root is not None:
             cmp_path = _normalize_drive_prefix_for_compare(norm_abs)
             cmp_root = _normalize_drive_prefix_for_compare(norm_root)
             if cmp_path == cmp_root:
@@ -221,7 +258,6 @@ def normalize_path(
                 )
             rel_path = norm_abs[len(prefix) :]
         else:
-            # Strip leading slash or Windows drive letter to produce relative POSIX path.
             if _WINDOWS_DRIVE_RE.match(norm_abs):
                 rel_path = norm_abs[2:].lstrip("/")
             else:
@@ -236,6 +272,24 @@ def normalize_path(
         raise SarifParseError(f"Path traversal rejected in artifact URI: {uri!r}")
 
     return rel_path
+
+
+def _sanitize_logical_path(raw: str) -> str:
+    """Validate and normalize a SARIF logicalLocation name/FQN."""
+    _reject_null_byte(raw, raw)
+    decoded = unquote(raw) if "%" in raw else raw
+    _reject_null_byte(decoded, raw)
+    cleaned = decoded.strip()
+    if not cleaned:
+        raise SarifParseError("logicalLocation path must not be empty")
+    if cleaned.startswith("\\\\") or _NETWORK_DOUBLE_SLASH_RE.match(cleaned):
+        raise SarifParseError(f"Unsupported UNC/network logicalLocation: {raw!r}")
+    norm = posixpath.normpath(cleaned.replace("\\", "/"))
+    if norm in ("", "."):
+        raise SarifParseError(f"logicalLocation normalizes to empty/root: {raw!r}")
+    if norm == ".." or norm.startswith("../"):
+        raise SarifParseError(f"Path traversal rejected in logicalLocation: {raw!r}")
+    return norm
 
 
 def _extract_rule_map(
@@ -283,6 +337,33 @@ def _safe_property_dict(obj: dict[str, Any]) -> dict[str, Any]:
     return props if isinstance(props, dict) else {}
 
 
+def _parse_security_severity(raw: Any) -> float | None:
+    """Parse finite non-boolean numeric security-severity in [0.0, 10.0], else None."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if not isinstance(raw, (int, float, str)):
+        return None
+    try:
+        score = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(score) or not (0.0 <= score <= 10.0):
+        return None
+    return score
+
+
+def _score_to_severity(score: float) -> str:
+    if score >= 9.0:
+        return "critical"
+    if score >= 7.0:
+        return "high"
+    if score >= 4.0:
+        return "medium"
+    if score > 0.0:
+        return "low"
+    return "info"
+
+
 def _map_severity(
     result: dict[str, Any],
     rule: dict[str, Any] | None,
@@ -291,36 +372,36 @@ def _map_severity(
     result_props = _safe_property_dict(result)
     rule_props = _safe_property_dict(rule) if rule else {}
 
-    sec_sev_raw = result_props.get("security-severity")
-    if sec_sev_raw is None:
-        sec_sev_raw = rule_props.get("security-severity")
+    result_sec_raw = result_props.get("security-severity")
+    rule_sec_raw = rule_props.get("security-severity")
 
-    if sec_sev_raw is not None:
-        try:
-            score = float(sec_sev_raw)
-        except (TypeError, ValueError):
-            score = -1.0
-        if 0.0 <= score <= 10.0:
-            raw_label = str(sec_sev_raw)
-            if score >= 9.0:
-                return "critical", raw_label
-            if score >= 7.0:
-                return "high", raw_label
-            if score >= 4.0:
-                return "medium", raw_label
-            if score > 0.0:
-                return "low", raw_label
-            return "info", raw_label
+    result_score = _parse_security_severity(result_sec_raw)
+    if result_score is not None:
+        return _score_to_severity(result_score), str(result_sec_raw)
 
-    raw_level = result.get("level")
-    if not isinstance(raw_level, str) and rule is not None:
+    rule_score = _parse_security_severity(rule_sec_raw)
+    if rule_score is not None:
+        return _score_to_severity(rule_score), str(rule_sec_raw)
+
+    raw_level: str | None = None
+    res_level = result.get("level")
+    if isinstance(res_level, str) and res_level.strip():
+        raw_level = res_level
+    elif rule is not None:
         default_cfg = rule.get("defaultConfiguration")
         if isinstance(default_cfg, dict):
-            raw_level = default_cfg.get("level")
+            rule_level = default_cfg.get("level")
+            if isinstance(rule_level, str) and rule_level.strip():
+                raw_level = rule_level
 
-    if isinstance(raw_level, str):
+    if raw_level is not None:
         mapped = _LEVEL_TO_SEVERITY.get(raw_level.strip().lower(), "info")
         return mapped, raw_level
+
+    if result_sec_raw is not None:
+        return "info", str(result_sec_raw)
+    if rule_sec_raw is not None:
+        return "info", str(rule_sec_raw)
 
     return "info", None
 
@@ -366,21 +447,6 @@ def _extract_run_scan_time(run: dict[str, Any]) -> str | None:
     return None
 
 
-def _extract_result_scan_time(
-    result: dict[str, Any], run_scan_time: str | None
-) -> str | None:
-    """Extract optional finding-level scan_time, falling back to run scan_time."""
-    provenance = result.get("provenance")
-    if isinstance(provenance, dict):
-        first_seen = provenance.get("firstDetectionTimeUtc")
-        if isinstance(first_seen, str) and first_seen.strip():
-            try:
-                return normalize_rfc3339_utc(first_seen)
-            except ValueError:
-                pass
-    return run_scan_time
-
-
 def _extract_message(result: dict[str, Any]) -> str | None:
     msg = result.get("message")
     if not isinstance(msg, dict):
@@ -415,7 +481,7 @@ def _extract_location_and_snippet(
         raise SarifParseError("SARIF result.locations must be an array")
 
     snippet: str | None = None
-    location: dict[str, Any] = {"path": "unknown", "start_line": 1}
+    location: dict[str, Any] = {"path": "unknown"}
 
     if not locations:
         return location, snippet
@@ -472,13 +538,16 @@ def _extract_location_and_snippet(
                     "name"
                 )
                 if isinstance(fqn, str) and fqn.strip():
-                    location["path"] = fqn.strip().replace("\\", "/")
+                    location["path"] = _sanitize_logical_path(fqn)
 
     return location, snippet
 
 
 def _extract_partial_fingerprints(result: dict[str, Any]) -> dict[str, str] | None:
-    """Pass through SARIF partialFingerprints as a string-to-string dict."""
+    """Pass through SARIF partialFingerprints as a string-to-string dict.
+
+    Rejects non-object containers or non-string keys/values loudly.
+    """
     raw = result.get("partialFingerprints")
     if raw is None:
         return None
@@ -486,8 +555,11 @@ def _extract_partial_fingerprints(result: dict[str, Any]) -> dict[str, str] | No
         raise SarifParseError("SARIF result.partialFingerprints must be an object")
     fp: dict[str, str] = {}
     for key, val in sorted(raw.items()):
-        if isinstance(key, str) and isinstance(val, str):
-            fp[key] = val
+        if not isinstance(key, str) or not isinstance(val, str):
+            raise SarifParseError(
+                f"SARIF result.partialFingerprints entries must be strings (got {key!r}: {val!r})"
+            )
+        fp[key] = val
     return fp or None
 
 
@@ -500,13 +572,16 @@ def _resolve_rule_and_id(
     rule_id = result.get("ruleId")
     rule_ref = result.get("rule") if isinstance(result.get("rule"), dict) else None
     rule_obj: dict[str, Any] | None = None
-
-    if not isinstance(rule_id, str) or not rule_id:
-        if rule_ref and isinstance(rule_ref.get("id"), str) and rule_ref["id"]:
-            rule_id = rule_ref["id"]
+    explicit_rule_id: str | None = None
 
     if isinstance(rule_id, str) and rule_id:
-        rule_obj = rule_map.get(rule_id)
+        explicit_rule_id = rule_id
+    elif rule_ref and isinstance(rule_ref.get("id"), str) and rule_ref["id"]:
+        rule_id = rule_ref["id"]
+        explicit_rule_id = rule_id
+
+    if explicit_rule_id:
+        rule_obj = rule_map.get(explicit_rule_id)
 
     if rule_obj is None:
         rule_index = result.get("ruleIndex")
@@ -517,11 +592,21 @@ def _resolve_rule_and_id(
             and not isinstance(rule_index, bool)
             and 0 <= rule_index < len(driver_rules)
         ):
-            rule_obj = driver_rules[rule_index]
-            if not isinstance(rule_id, str) or not rule_id:
-                cand = rule_obj.get("id")
-                if isinstance(cand, str) and cand:
-                    rule_id = cand
+            indexed_rule = driver_rules[rule_index]
+            indexed_id = indexed_rule.get("id")
+            # Do not attach ruleIndex metadata when an explicit rule ID disagrees with it.
+            if (
+                explicit_rule_id is None
+                or not isinstance(indexed_id, str)
+                or indexed_id == explicit_rule_id
+            ):
+                rule_obj = indexed_rule
+                if (
+                    explicit_rule_id is None
+                    and isinstance(indexed_id, str)
+                    and indexed_id
+                ):
+                    rule_id = indexed_id
 
     if not isinstance(rule_id, str) or not rule_id:
         rule_id = "unknown-rule"
@@ -566,6 +651,9 @@ def parse_sarif_dict(
     if not isinstance(runs, list):
         raise SarifParseError("SARIF document must contain a 'runs' array")
 
+    if repo_root is not None:
+        _validate_and_normalize_repo_root(repo_root)
+
     normalized_ingested_override: str | None = None
     if ingested_at is not None:
         normalized_ingested_override = normalize_rfc3339_utc(ingested_at)
@@ -603,6 +691,13 @@ def parse_sarif_dict(
         )
 
         run_scan_time = _extract_run_scan_time(run)
+        if normalized_ingested_override is not None:
+            effective_ingested_at = normalized_ingested_override
+        elif run_scan_time is not None:
+            effective_ingested_at = run_scan_time
+        else:
+            effective_ingested_at = EPOCH_SENTINEL
+
         results = run.get("results")
         if results is None:
             continue
@@ -629,7 +724,6 @@ def parse_sarif_dict(
                 snippet=snippet,
                 rule_id=rule_id,
                 location=location,
-                message=message,
             )
             finding_id = compute_finding_id(
                 scanner_name=scanner_name,
@@ -639,17 +733,9 @@ def parse_sarif_dict(
                 evidence_hash=evidence_hash,
             )
 
-            scan_time = _extract_result_scan_time(result, run_scan_time)
-            if normalized_ingested_override is not None:
-                effective_ingested_at = normalized_ingested_override
-            elif scan_time is not None:
-                effective_ingested_at = scan_time
-            else:
-                effective_ingested_at = EPOCH_SENTINEL
-
             timestamps: dict[str, str] = {"ingested_at": effective_ingested_at}
-            if scan_time is not None:
-                timestamps["scan_time"] = scan_time
+            if run_scan_time is not None:
+                timestamps["scan_time"] = run_scan_time
 
             finding: dict[str, Any] = {
                 "confidence": confidence,
@@ -691,9 +777,9 @@ def parse_sarif_text(
     repo_root: str | None = None,
     ingested_at: str | None = None,
 ) -> dict[str, Any]:
-    """Decode JSON text and parse it as SARIF 2.1.0 into envelope v0."""
+    """Decode strict RFC 8259 JSON text and parse it as SARIF 2.1.0 into envelope v0."""
     try:
-        decoded = json.loads(text)
-    except json.JSONDecodeError as exc:
+        decoded = strict_json_loads(text)
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise SarifParseError(f"Invalid JSON input: {exc}") from exc
     return parse_sarif_dict(decoded, repo_root=repo_root, ingested_at=ingested_at)

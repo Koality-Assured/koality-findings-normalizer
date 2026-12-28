@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://koality-assured.github.io/koality-findings-normalizer/schemas/findings-envelope-v0.schema.json",
   "title": "Koality Findings Envelope v0",
-  "description": "Frozen canonical v0 envelope schema for normalized deterministic security scanner findings. Additive tool-specific fields are permitted only under the reserved ^ext_[a-z0-9]+_ prefix and are excluded from finding_id hashing.",
+  "description": "Frozen canonical v0 envelope schema for normalized deterministic security scanner findings. Additive tool-specific fields are permitted only under the reserved ^ext_[a-z0-9]+_[a-z0-9_]+$ pattern and are excluded from finding_id hashing.",
   "type": "object",
   "required": [
     "envelope_version",
@@ -28,7 +28,7 @@
     }
   },
   "patternProperties": {
-    "^ext_[a-z0-9]+_": {}
+    "^ext_[a-z0-9]+_[a-z0-9_]+$": {}
   },
   "additionalProperties": false,
   "$defs": {
@@ -53,8 +53,7 @@
     "location": {
       "type": "object",
       "required": [
-        "path",
-        "start_line"
+        "path"
       ],
       "properties": {
         "path": {
@@ -163,9 +162,14 @@
           "minLength": 1
         },
         "rule_version": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "severity": {
@@ -213,7 +217,7 @@
         }
       },
       "patternProperties": {
-        "^ext_[a-z0-9]+_": {}
+        "^ext_[a-z0-9]+_[a-z0-9_]+$": {}
       },
       "additionalProperties": false
     }

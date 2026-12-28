@@ -39,8 +39,8 @@
     {
       "confidence": "medium",
       "envelope_version": "0",
-      "evidence_hash": "3270af53ee1f1b850a20914643a6581a0f266beeb8155132725ac81992180de9",
-      "finding_id": "a498ce5d9b743815c831f1e58b647f9bf399b6370842bbbc0cdc10f43139c2e2",
+      "evidence_hash": "9700282f22ad26c8653c5338734b1a611fe94bb56ce2b765e60e73629035c6a9",
+      "finding_id": "5cc9840efe89922051c48420fdbfd1287efe3d1ff1f100657b9c35784badef95",
       "location": {
         "path": "config/settings.yaml",
         "start_line": 7
@@ -64,8 +64,8 @@
     {
       "confidence": "medium",
       "envelope_version": "0",
-      "evidence_hash": "366377c3cbf114f07afc96bdf2cbd804cf54714ae87a598600e3909759615b8f",
-      "finding_id": "aac2026e977063299aef9c9e304dc01252a6a30c8e5da12802cb8a6b503dac40",
+      "evidence_hash": "e05cfc1d419e747727d44e9b10effe977e45f38da1b384d44c749c15f1d66aa2",
+      "finding_id": "70b639aabd920cc85b16c6b3197af9c1a3d1f4fca2dc681444714df41829ed1e",
       "location": {
         "path": "docs/example.md",
         "start_line": 3
@@ -108,8 +108,8 @@
       "severity": "medium",
       "severity_raw": "warning",
       "timestamps": {
-        "ingested_at": "2026-12-20T13:30:00Z",
-        "scan_time": "2026-12-20T13:30:00Z"
+        "ingested_at": "2026-12-28T12:01:30Z",
+        "scan_time": "2026-12-28T12:01:30Z"
       }
     }
   ],

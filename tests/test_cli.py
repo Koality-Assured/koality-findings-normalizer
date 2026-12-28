@@ -57,6 +57,11 @@ def test_cli_determinism_and_golden_file(tmp_path: Path) -> None:
     golden_path = GOLDEN / "sarif_basic.envelope.json"
     assert bytes1 == golden_path.read_bytes()
 
+    # F8: all findings in the single run share the same run-level ingested_at.
+    parsed = json.loads(bytes1.decode("utf-8"))
+    ingested_values = {f["timestamps"]["ingested_at"] for f in parsed["findings"]}
+    assert ingested_values == {"2026-12-28T12:01:30Z"}
+
     assert main(["validate", str(out1)]) == EXIT_OK
 
 
@@ -101,7 +106,9 @@ def test_cli_in_file_flag(tmp_path: Path) -> None:
     assert main(["validate", str(out_path)]) == EXIT_OK
 
 
-def test_cli_exit_code_3_on_malformed_input(tmp_path: Path, capsys) -> None:
+def test_cli_exit_code_3_on_malformed_and_strict_json_input(
+    tmp_path: Path, capsys
+) -> None:
     rc = main(
         [
             "--in",
@@ -114,34 +121,53 @@ def test_cli_exit_code_3_on_malformed_input(tmp_path: Path, capsys) -> None:
     assert rc == EXIT_INPUT_ERROR
     assert capsys.readouterr().err
 
+    # F6: NaN rejected on both normalize and validate.
+    nan_env = tmp_path / "nan_envelope.json"
+    nan_env.write_text('{"envelope_version": "0", "x": NaN}\n', encoding="utf-8")
+    assert main(["validate", str(nan_env)]) == EXIT_INPUT_ERROR
+
+    # F7: deeply nested JSON returns exit code 3 (RecursionError caught).
+    deep_file = tmp_path / "deep.json"
+    deep_file.write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
+    assert main(["--in", "sarif-2.1.0", str(deep_file)]) == EXIT_INPUT_ERROR
+    assert main(["validate", str(deep_file)]) == EXIT_INPUT_ERROR
+
+    # F11: relative --repo-root returns exit code 3.
+    assert (
+        main(
+            [
+                "--in",
+                "sarif-2.1.0",
+                str(FIXTURES / "sarif_basic.sarif.json"),
+                "--repo-root",
+                "relative/path",
+            ]
+        )
+        == EXIT_INPUT_ERROR
+    )
+
     bad_env = tmp_path / "bad_envelope.json"
     bad_env.write_text('{"envelope_version": "0", "unexpected": 1}\n', encoding="utf-8")
     assert main(["validate", str(bad_env)]) == EXIT_INPUT_ERROR
 
 
 def test_cli_exit_code_2_on_usage_errors(tmp_path: Path) -> None:
-    # Missing input file
     assert (
         main(["--in", "sarif-2.1.0", str(tmp_path / "nope.sarif")]) == EXIT_USAGE_ERROR
     )
-    # Missing both positional and --in-file
     assert main(["--in", "sarif-2.1.0"]) == EXIT_USAGE_ERROR
-    # Both positional and --in-file supplied
     sarif_in = str(FIXTURES / "sarif_basic.sarif.json")
     assert (
         main(["--in", "sarif-2.1.0", sarif_in, "--in-file", sarif_in])
         == EXIT_USAGE_ERROR
     )
-    # Invalid --ingested-at
     assert (
         main(["--in", "sarif-2.1.0", sarif_in, "--ingested-at", "not-a-timestamp"])
         == EXIT_USAGE_ERROR
     )
-    # Unsupported dialect raises SystemExit(2) from argparse
     try:
         main(["--in", "unknown-dialect", sarif_in])
         raise AssertionError("Expected SystemExit(2)")
     except SystemExit as exc:
         assert exc.code == EXIT_USAGE_ERROR
-    # Validate missing file
     assert main(["validate", str(tmp_path / "missing.json")]) == EXIT_USAGE_ERROR

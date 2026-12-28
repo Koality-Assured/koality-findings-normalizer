@@ -29,7 +29,7 @@ dev = [
 ]
 
 [project.scripts]
-normalizer = "findings_normalizer.cli:main"
+koality-normalizer = "findings_normalizer.cli:main"
 
 [tool.hatch.version]
 path = "src/findings_normalizer/__init__.py"

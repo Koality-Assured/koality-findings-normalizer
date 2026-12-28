@@ -27,20 +27,43 @@ _LOCATION_HASH_FIELDS = (
 )
 
 
+def _reject_json_constant(token: str) -> Any:
+    """Reject non-RFC-8259 JSON constants (NaN, Infinity, -Infinity)."""
+    raise ValueError(f"Non-standard JSON constant not allowed: {token!r}")
+
+
+def strict_json_loads(text: str) -> Any:
+    """Parse JSON strictly per RFC 8259, rejecting NaN/Infinity/-Infinity."""
+    return json.loads(text, parse_constant=_reject_json_constant)
+
+
 def sha256_hex(text: str) -> str:
     """Return lowercase SHA-256 hex digest of UTF-8 encoded text."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def canonical_json(obj: Any) -> str:
-    """Serialize an object to compact canonical JSON for hashing."""
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    """Serialize an object to compact canonical RFC 8259 JSON for hashing."""
+    return json.dumps(
+        obj,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
 
 
 def serialize_envelope(envelope: dict[str, Any]) -> str:
     """Serialize an envelope deterministically: sorted keys, 2-space indent, LF, trailing newline."""
     return (
-        json.dumps(envelope, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+        json.dumps(
+            envelope,
+            sort_keys=True,
+            indent=2,
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        + "\n"
     ).replace("\r\n", "\n")
 
 
@@ -49,20 +72,22 @@ def compute_evidence_hash(
     snippet: str | None = None,
     rule_id: str,
     location: dict[str, Any],
-    message: str | None = None,
 ) -> str:
     """Compute SHA-256 hex hash of cited evidence snippet or deterministic signature.
 
-    Never hashes the full source file.
+    When no snippet is available, hashes canonical JSON of `(rule_id, location)` only
+    (excluding `message` so prose edits never churn `finding_id`). Never hashes the full
+    source file.
     """
     if snippet is not None and snippet != "":
         return sha256_hex(snippet)
 
     signature_payload: dict[str, Any] = {
         "location": {
-            key: location[key] for key in _LOCATION_HASH_FIELDS if key in location
+            key: location[key]
+            for key in _LOCATION_HASH_FIELDS
+            if key in location and location[key] is not None
         },
-        "message": message or "",
         "rule_id": rule_id,
     }
     return sha256_hex(canonical_json(signature_payload))
@@ -98,7 +123,13 @@ def compute_finding_id(
 
 
 def normalize_rfc3339_utc(value: str) -> str:
-    """Parse an RFC 3339 timestamp with timezone and return canonical UTC string ending in 'Z'."""
+    """Parse an RFC 3339 timestamp with timezone and return canonical UTC ending in 'Z'.
+
+    Canonicalization:
+    - Converts offsets (e.g. `-05:00`) and lowercase `z` to UTC uppercase `Z`.
+    - Microsecond precision follows Python `datetime.fromisoformat` (up to 6 digits);
+      trailing zeros in fractional seconds are stripped, and `.000000` is omitted.
+    """
     if not isinstance(value, str):
         raise ValueError("Timestamp must be a string")
     raw = value.strip()
@@ -125,17 +156,23 @@ def build_envelope(
     engine_name: str = ENGINE_NAME,
     engine_version: str = __version__,
 ) -> dict[str, Any]:
-    """Assemble a top-level v0 envelope with deterministically ordered findings."""
+    """Assemble a top-level v0 envelope with fully deterministic finding ordering."""
     sorted_findings = sorted(
         findings,
         key=lambda f: (
             f["finding_id"],
             f["scanner"]["name"],
+            f["scanner"]["version"],
             f["rule_id"],
             f["location"]["path"],
-            f["location"]["start_line"],
-            f["location"].get("start_column", 0),
+            f["location"].get("start_line") or 0,
+            f["location"].get("start_column") or 0,
             f["evidence_hash"],
+            f["severity"],
+            f["confidence"],
+            f.get("message") or "",
+            f["timestamps"].get("scan_time") or "",
+            canonical_json(f),
         ),
     )
     return {
@@ -174,7 +211,7 @@ def _schema_path() -> Path:
 
 def load_envelope_v0_schema() -> dict[str, Any]:
     """Load the frozen Draft 2020-12 findings envelope v0 schema."""
-    return json.loads(_schema_path().read_text(encoding="utf-8"))
+    return strict_json_loads(_schema_path().read_text(encoding="utf-8"))
 
 
 def _build_format_checker() -> FormatChecker:

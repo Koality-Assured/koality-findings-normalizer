@@ -1,4 +1,4 @@
-"""CLI entrypoint for `normalizer`.
+"""CLI entrypoint for `koality-normalizer`.
 
 Exit codes:
   0 — success (normalized output written, or envelope passed validation)
@@ -23,6 +23,7 @@ from findings_normalizer.parsers.sarif import (
 from findings_normalizer.schema import (
     normalize_rfc3339_utc,
     serialize_envelope,
+    strict_json_loads,
     validate_envelope,
 )
 
@@ -56,7 +57,7 @@ def _write_output(path_arg: str | None, content: str) -> None:
 
 def _cmd_validate(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
-        prog="normalizer validate",
+        prog="koality-normalizer validate",
         description="Validate an envelope JSON file against the frozen v0 schema.",
     )
     parser.add_argument(
@@ -75,8 +76,8 @@ def _cmd_validate(argv: Sequence[str]) -> int:
         return EXIT_INPUT_ERROR
 
     try:
-        data = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
+        data = strict_json_loads(raw_text)
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         print(f"error: invalid JSON: {exc}", file=sys.stderr)
         return EXIT_INPUT_ERROR
 
@@ -91,10 +92,10 @@ def _cmd_validate(argv: Sequence[str]) -> int:
 
 def _cmd_normalize(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
-        prog="normalizer",
+        prog="koality-normalizer",
         description=(
             "Normalize scanner output into deterministic findings envelope v0 JSON. "
-            "Use 'normalizer validate <file>' to validate an envelope against the frozen v0 schema."
+            "Use 'koality-normalizer validate <file>' to validate an envelope against the frozen v0 schema."
         ),
     )
     parser.add_argument(
@@ -130,7 +131,7 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
         "--repo-root",
         dest="repo_root",
         default=None,
-        help="Repository root prefix to strip from absolute file URIs/paths.",
+        help="Absolute repository root prefix to strip from absolute file URIs/paths.",
     )
     parser.add_argument(
         "--ingested-at",
@@ -138,7 +139,7 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
         default=None,
         help=(
             "Explicit RFC 3339 UTC timestamp for timestamps.ingested_at. "
-            "When omitted, derived deterministically from scan_time or 1970-01-01T00:00:00Z."
+            "When omitted, derived deterministically from run scan_time or 1970-01-01T00:00:00Z."
         ),
     )
     args = parser.parse_args(argv)
@@ -189,7 +190,13 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
         return EXIT_INPUT_ERROR
 
     try:
-        _write_output(args.output_file, serialize_envelope(envelope))
+        serialized = serialize_envelope(envelope)
+    except ValueError as exc:
+        print(f"internal serialization error: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+
+    try:
+        _write_output(args.output_file, serialized)
     except OSError as exc:
         print(f"error: failed to write output: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR

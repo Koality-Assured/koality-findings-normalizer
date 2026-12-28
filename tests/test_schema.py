@@ -6,10 +6,17 @@ import copy
 import json
 from pathlib import Path
 
+import pytest
+
 from findings_normalizer.schema import (
+    build_envelope,
+    canonical_json,
     compute_evidence_hash,
     compute_finding_id,
     load_envelope_v0_schema,
+    normalize_rfc3339_utc,
+    serialize_envelope,
+    strict_json_loads,
     validate_envelope,
 )
 
@@ -65,18 +72,60 @@ def test_canonical_schema_matches_repo_file() -> None:
     loaded_schema = load_envelope_v0_schema()
     assert loaded_schema == disk_schema
     assert loaded_schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
-    assert loaded_schema["patternProperties"] == {"^ext_[a-z0-9]+_": {}}
+    assert loaded_schema["patternProperties"] == {"^ext_[a-z0-9]+_[a-z0-9_]+$": {}}
     assert loaded_schema["additionalProperties"] is False
     finding_def = loaded_schema["$defs"]["finding"]
-    assert finding_def["patternProperties"] == {"^ext_[a-z0-9]+_": {}}
+    assert finding_def["patternProperties"] == {"^ext_[a-z0-9]+_[a-z0-9_]+$": {}}
     assert finding_def["additionalProperties"] is False
+    assert loaded_schema["$defs"]["location"]["required"] == ["path"]
 
 
 def test_valid_envelope_passes() -> None:
     assert validate_envelope(_sample_envelope()) == []
 
 
-def test_ext_fields_allowed_on_envelope_and_finding() -> None:
+def test_dependency_and_endpoint_locations_without_start_line() -> None:
+    dep_env = _sample_envelope()
+    dep_loc = {"path": "requirements.txt", "purl": "pkg:pypi/example@1.0.0"}
+    dep_ev = compute_evidence_hash(rule_id="CVE-2026-0001", location=dep_loc)
+    dep_id = compute_finding_id(
+        scanner_name="synthetic-sca",
+        rule_id="CVE-2026-0001",
+        rule_version=None,
+        location=dep_loc,
+        evidence_hash=dep_ev,
+    )
+    dep_env["findings"][0]["location"] = dep_loc
+    dep_env["findings"][0]["rule_id"] = "CVE-2026-0001"
+    dep_env["findings"][0]["rule_version"] = None
+    dep_env["findings"][0]["evidence_hash"] = dep_ev
+    dep_env["findings"][0]["finding_id"] = dep_id
+    assert validate_envelope(dep_env) == []
+
+    ep_env = _sample_envelope()
+    ep_loc = {"path": "src/api.py", "method": "POST", "endpoint": "/v1/orders"}
+    ep_ev = compute_evidence_hash(rule_id="EP-001", location=ep_loc)
+    ep_id = compute_finding_id(
+        scanner_name="synthetic-noir",
+        rule_id="EP-001",
+        rule_version=None,
+        location=ep_loc,
+        evidence_hash=ep_ev,
+    )
+    ep_env["findings"][0]["location"] = ep_loc
+    ep_env["findings"][0]["rule_id"] = "EP-001"
+    ep_env["findings"][0]["rule_version"] = None
+    ep_env["findings"][0]["evidence_hash"] = ep_ev
+    ep_env["findings"][0]["finding_id"] = ep_id
+    assert validate_envelope(ep_env) == []
+
+    # Invalid start_line values still fail when present.
+    bad_line = _sample_envelope()
+    bad_line["findings"][0]["location"]["start_line"] = 0
+    assert validate_envelope(bad_line) != []
+
+
+def test_ext_fields_allowed_and_tight_regex_enforced() -> None:
     env = _sample_envelope()
     env["ext_sbom_snapshot_id"] = "snap-001"
     env["ext_pii2_mode"] = {"strict": True}
@@ -84,23 +133,36 @@ def test_ext_fields_allowed_on_envelope_and_finding() -> None:
     env["findings"][0]["ext_gate_waived"] = False
     assert validate_envelope(env) == []
 
+    for bad_key in (
+        "unexpected_field",
+        "ext__bad",
+        "ext_tool_",
+        "ext_my-tool_id",
+        "ext_SBOM_id",
+        "ext_tool_BadCase",
+    ):
+        env_bad_top = _sample_envelope()
+        env_bad_top[bad_key] = "nope"
+        assert validate_envelope(env_bad_top) != [], bad_key
 
-def test_non_ext_extra_fields_rejected_on_envelope_and_finding() -> None:
-    env_bad_top = _sample_envelope()
-    env_bad_top["unexpected_field"] = "nope"
-    assert any("unexpected_field" in err for err in validate_envelope(env_bad_top))
+        env_bad_finding = _sample_envelope()
+        env_bad_finding["findings"][0][bad_key] = "nope"
+        assert validate_envelope(env_bad_finding) != [], bad_key
 
-    env_bad_finding = _sample_envelope()
-    env_bad_finding["findings"][0]["custom_meta"] = 123
-    assert any("custom_meta" in err for err in validate_envelope(env_bad_finding))
 
-    env_bad_prefix_empty_tool = _sample_envelope()
-    env_bad_prefix_empty_tool["ext__bad"] = True
-    assert validate_envelope(env_bad_prefix_empty_tool) != []
+def test_empty_rule_version_rejected() -> None:
+    env = _sample_envelope()
+    env["findings"][0]["rule_version"] = ""
+    assert validate_envelope(env) != []
 
-    env_bad_prefix_upper = _sample_envelope()
-    env_bad_prefix_upper["findings"][0]["ext_SBOM_id"] = "x"
-    assert validate_envelope(env_bad_prefix_upper) != []
+
+def test_evidence_hash_fallback_excludes_message() -> None:
+    loc = {"path": "config/settings.yaml", "start_line": 7}
+    ev_a = compute_evidence_hash(rule_id="SYN-003", location=loc)
+    ev_b = compute_evidence_hash(snippet="", rule_id="SYN-003", location=loc)
+    assert ev_a == ev_b
+    with pytest.raises(TypeError):
+        compute_evidence_hash(rule_id="SYN-003", location=loc, message="msg")  # type: ignore[call-arg]
 
 
 def test_finding_id_excludes_timestamps_and_ext_fields() -> None:
@@ -182,7 +244,40 @@ def test_finding_id_changes_when_canonical_inputs_change() -> None:
     )
 
 
-def test_invalid_timestamps_rejected_by_schema() -> None:
+def test_build_envelope_tie_breakers_order_deterministically() -> None:
+    f1 = _sample_envelope()["findings"][0]
+    f2 = copy.deepcopy(f1)
+    f2["scanner"]["version"] = "3.0.0"
+    f2["message"] = "second variant"
+
+    env_ab = build_envelope(
+        pack_name="sarif-2.1.0", pack_version="0.1.0", findings=[f1, f2]
+    )
+    env_ba = build_envelope(
+        pack_name="sarif-2.1.0", pack_version="0.1.0", findings=[f2, f1]
+    )
+    assert serialize_envelope(env_ab) == serialize_envelope(env_ba)
+
+
+def test_strict_json_rejects_nan_and_infinity() -> None:
+    for bad in ("NaN", "Infinity", "-Infinity", '{"x": NaN}'):
+        with pytest.raises(ValueError, match="Non-standard JSON constant"):
+            strict_json_loads(bad)
+    with pytest.raises(ValueError):
+        canonical_json({"x": float("nan")})
+    with pytest.raises(ValueError):
+        serialize_envelope({"x": float("inf")})
+
+
+def test_timestamp_canonicalization_and_schema_rejection() -> None:
+    assert (
+        normalize_rfc3339_utc("2026-12-28T10:00:00.120000z")
+        == "2026-12-28T10:00:00.12Z"
+    )
+    assert (
+        normalize_rfc3339_utc("2026-12-28T10:00:00.000000Z") == "2026-12-28T10:00:00Z"
+    )
+
     env = _sample_envelope()
     env["findings"][0]["timestamps"]["ingested_at"] = "2026-12-28T10:00:00+02:00"
     assert validate_envelope(env) != []
