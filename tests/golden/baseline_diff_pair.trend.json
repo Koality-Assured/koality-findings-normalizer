@@ -1,0 +1,235 @@
+{
+  "diff": {
+    "fixed": [
+      "4dd86c76df2cc9573eab86a557d6dec8a14732ae0601d780f7c4e4dca77a8ea6"
+    ],
+    "new": [
+      "54d18f07ec1dc021f22d33a375a0362cecd13e4f85c2bc24c38c350286c86372"
+    ],
+    "persistent": [
+      "0011231cc8f0ab4e45fc0564274565c28894f29c26fa268beeca35f6626eba7e",
+      "44de560d0f74f09e30b1f905a3312707e1be3f52ec9958ed8d955c8cb4232f55",
+      "e8db490e3e939ff9b258db920eb78f5430f6e89587ea9d722030b5a3a41df4e0"
+    ]
+  },
+  "engine": {
+    "name": "koality-findings-normalizer",
+    "version": "0.1.0"
+  },
+  "findings": [
+    {
+      "confidence": "high",
+      "finding_id": "0011231cc8f0ab4e45fc0564274565c28894f29c26fa268beeca35f6626eba7e",
+      "first_seen_run_index": 0,
+      "history": [
+        {
+          "confidence": "high",
+          "count": 2,
+          "run_index": 0,
+          "severity": "high"
+        },
+        {
+          "confidence": "high",
+          "count": 1,
+          "run_index": 1,
+          "severity": "high"
+        }
+      ],
+      "last_seen_run_index": 1,
+      "lifecycle": "active",
+      "location_path": "requirements.txt",
+      "rule_id": "CVE-2026-9901",
+      "rule_version": "1.0.0",
+      "runs_seen": 2,
+      "scanner_name": "synthetic-sca",
+      "severity": "high",
+      "status": "persistent"
+    },
+    {
+      "confidence": "high",
+      "finding_id": "44de560d0f74f09e30b1f905a3312707e1be3f52ec9958ed8d955c8cb4232f55",
+      "first_seen_run_index": 0,
+      "history": [
+        {
+          "confidence": "medium",
+          "count": 1,
+          "run_index": 0,
+          "severity": "medium"
+        },
+        {
+          "confidence": "high",
+          "count": 1,
+          "run_index": 1,
+          "severity": "high"
+        }
+      ],
+      "last_seen_run_index": 1,
+      "lifecycle": "active",
+      "location_path": "src/api.py",
+      "rule_id": "SYN-PERSIST-002",
+      "rule_version": "1.0.0",
+      "runs_seen": 2,
+      "scanner_name": "synthetic-sast",
+      "severity": "high",
+      "status": "persistent"
+    },
+    {
+      "confidence": "high",
+      "finding_id": "4dd86c76df2cc9573eab86a557d6dec8a14732ae0601d780f7c4e4dca77a8ea6",
+      "first_seen_run_index": 0,
+      "history": [
+        {
+          "confidence": "high",
+          "count": 1,
+          "run_index": 0,
+          "severity": "high"
+        }
+      ],
+      "last_seen_run_index": 0,
+      "lifecycle": "resolved",
+      "location_path": "src/legacy.py",
+      "rule_id": "SYN-FIXED-001",
+      "rule_version": "1.0.0",
+      "runs_seen": 1,
+      "scanner_name": "synthetic-sast",
+      "severity": "high",
+      "status": "fixed"
+    },
+    {
+      "confidence": "medium",
+      "finding_id": "54d18f07ec1dc021f22d33a375a0362cecd13e4f85c2bc24c38c350286c86372",
+      "first_seen_run_index": 1,
+      "history": [
+        {
+          "confidence": "medium",
+          "count": 1,
+          "run_index": 1,
+          "severity": "low"
+        }
+      ],
+      "last_seen_run_index": 1,
+      "lifecycle": "active",
+      "location_path": "src/new_route.py",
+      "rule_id": "SYN-NEW-001",
+      "rule_version": "1.0.0",
+      "runs_seen": 1,
+      "scanner_name": "synthetic-sast",
+      "severity": "low",
+      "status": "new"
+    },
+    {
+      "confidence": "high",
+      "finding_id": "e8db490e3e939ff9b258db920eb78f5430f6e89587ea9d722030b5a3a41df4e0",
+      "first_seen_run_index": 0,
+      "history": [
+        {
+          "confidence": "high",
+          "count": 1,
+          "run_index": 0,
+          "severity": "critical"
+        },
+        {
+          "confidence": "high",
+          "count": 1,
+          "run_index": 1,
+          "severity": "critical"
+        }
+      ],
+      "last_seen_run_index": 1,
+      "lifecycle": "active",
+      "location_path": "src/auth.py",
+      "rule_id": "SYN-PERSIST-001",
+      "rule_version": "1.0.0",
+      "runs_seen": 2,
+      "scanner_name": "synthetic-sast",
+      "severity": "critical",
+      "status": "persistent"
+    }
+  ],
+  "runs": [
+    {
+      "by_severity": {
+        "critical": 1,
+        "high": 2,
+        "info": 0,
+        "low": 0,
+        "medium": 1
+      },
+      "duplicate_count": 1,
+      "engine": {
+        "name": "koality-findings-normalizer",
+        "version": "0.1.0"
+      },
+      "fixed_count": 0,
+      "new_count": 4,
+      "pack": {
+        "name": "sarif-2.1.0",
+        "version": "0.1.0"
+      },
+      "persistent_count": 0,
+      "run_index": 0,
+      "scan_time": "2026-12-20T10:00:00Z",
+      "total_findings": 5,
+      "unique_findings": 4
+    },
+    {
+      "by_severity": {
+        "critical": 1,
+        "high": 2,
+        "info": 0,
+        "low": 1,
+        "medium": 0
+      },
+      "duplicate_count": 0,
+      "engine": {
+        "name": "koality-findings-normalizer",
+        "version": "0.1.0"
+      },
+      "fixed_count": 1,
+      "new_count": 1,
+      "pack": {
+        "name": "sarif-2.1.0",
+        "version": "0.1.0"
+      },
+      "persistent_count": 3,
+      "run_index": 1,
+      "scan_time": "2026-12-27T10:00:00Z",
+      "total_findings": 4,
+      "unique_findings": 4
+    }
+  ],
+  "summary": {
+    "baseline_duplicate_count": 1,
+    "baseline_total_findings": 5,
+    "baseline_unique_findings": 4,
+    "current_duplicate_count": 0,
+    "current_total_findings": 4,
+    "current_unique_findings": 4,
+    "fixed_by_severity": {
+      "critical": 0,
+      "high": 1,
+      "info": 0,
+      "low": 0,
+      "medium": 0
+    },
+    "fixed_count": 1,
+    "new_by_severity": {
+      "critical": 0,
+      "high": 0,
+      "info": 0,
+      "low": 1,
+      "medium": 0
+    },
+    "new_count": 1,
+    "persistent_by_severity": {
+      "critical": 1,
+      "high": 2,
+      "info": 0,
+      "low": 0,
+      "medium": 0
+    },
+    "persistent_count": 3,
+    "run_count": 2
+  },
+  "trend_schema_version": "0"
+}

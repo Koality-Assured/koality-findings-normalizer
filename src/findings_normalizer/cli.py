@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -27,12 +28,22 @@ from findings_normalizer.parsers.sarif import (
 )
 from findings_normalizer.parsers.semgrep import SEMGREP_DIALECT, parse_semgrep_text
 from findings_normalizer.parsers.trivy import TRIVY_DIALECT, parse_trivy_text
+from findings_normalizer.safe_io import read_regular_file_utf8, read_stdin_utf8
 from findings_normalizer.schema import (
     build_envelope,
     normalize_rfc3339_utc,
     serialize_envelope,
     strict_json_loads,
     validate_envelope,
+)
+from findings_normalizer.trend import (
+    EXT_BASELINE_DIFF,
+    BaselineError,
+    build_trend_summary,
+    diff_envelopes,
+    parse_envelope_text,
+    serialize_trend_summary,
+    validate_trend_summary,
 )
 
 EXIT_OK = 0
@@ -54,16 +65,10 @@ SUPPORTED_DIALECTS = tuple(_PARSERS.keys())
 
 
 def _read_input(path_arg: str) -> str:
-    """Read UTF-8 input from file path or binary stdin ('-')."""
+    """Read strict UTF-8 input from a safe regular file or binary stdin ('-')."""
     if path_arg == "-":
-        buf = getattr(sys.stdin, "buffer", None)
-        if buf is not None:
-            return buf.read().decode("utf-8")
-        return sys.stdin.read()
-    path = Path(path_arg)
-    if not path.exists() or not path.is_file():
-        raise FileNotFoundError(f"Input file not found: {path_arg}")
-    return path.read_text(encoding="utf-8")
+        return read_stdin_utf8()
+    return read_regular_file_utf8(path_arg)
 
 
 def _write_output(path_arg: str | None, content: str) -> None:
@@ -162,13 +167,86 @@ def _cmd_validate(argv: Sequence[str]) -> int:
     return EXIT_OK
 
 
+def _cmd_trend(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="koality-normalizer trend",
+        description=(
+            "Build a deterministic Trend Summary v0 JSON record keyed on finding_id "
+            "across one or more chronological Envelope v0 files."
+        ),
+    )
+    parser.add_argument(
+        "inputs",
+        nargs="+",
+        help="One or more chronological Envelope v0 JSON files ('-' for stdin at most once).",
+    )
+    parser.add_argument(
+        "--out",
+        dest="output_file",
+        default=None,
+        help="Path to write Trend Summary v0 JSON (defaults to stdout; '-' for stdout).",
+    )
+    args = parser.parse_args(argv)
+
+    stdin_count = sum(1 for p in args.inputs if p == "-")
+    if stdin_count > 1:
+        print("error: stdin ('-') may only be used once", file=sys.stderr)
+        return EXIT_USAGE_ERROR
+
+    envelopes: list[dict[str, Any]] = []
+    for idx, input_path in enumerate(args.inputs):
+        try:
+            raw_text = _read_input(input_path)
+        except FileNotFoundError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_USAGE_ERROR
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"error: failed to read input: {exc}", file=sys.stderr)
+            return EXIT_INPUT_ERROR
+
+        try:
+            envelopes.append(parse_envelope_text(raw_text, label=f"run[{idx}]"))
+        except BaselineError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_INPUT_ERROR
+
+    try:
+        trend_summary = build_trend_summary(envelopes)
+    except (BaselineError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+
+    trend_errors = validate_trend_summary(trend_summary)
+    if trend_errors:
+        for err in trend_errors:
+            print(f"internal trend schema error: {err}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+
+    try:
+        serialized = serialize_trend_summary(trend_summary)
+    except ValueError as exc:
+        print(f"internal serialization error: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+
+    try:
+        _write_output(args.output_file, serialized)
+    except OSError as exc:
+        print(f"error: failed to write output: {exc}", file=sys.stderr)
+        return EXIT_USAGE_ERROR
+
+    return EXIT_OK
+
+
 def _cmd_normalize(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="koality-normalizer",
         description=(
             "Normalize one or more scanner outputs into deterministic findings envelope v0 JSON. "
             "Pass multiple '--in <dialect> <file>' pairs to merge into a single envelope. "
-            "Use 'koality-normalizer validate <file>' to validate an envelope against the frozen v0 schema."
+            "Use '--baseline <findings.json>' to diff against a stored envelope and "
+            "'--trend-out <trend.json>' to emit a Trend Summary v0 record. "
+            "Use 'koality-normalizer validate <file>' to validate an envelope against the frozen v0 schema, "
+            "or 'koality-normalizer trend <run1.json> [<run2.json> ...]' to build a multi-run trend summary."
         ),
     )
     parser.add_argument(
@@ -216,6 +294,24 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
             "Collapse exact within-run duplicates keyed on "
             "(scanner.name, rule_id, rule_version, normalized location, evidence_hash). "
             "Cross-scanner dedupe is strictly off at v0."
+        ),
+    )
+    parser.add_argument(
+        "--baseline",
+        dest="baseline_file",
+        default=None,
+        help=(
+            "Path to a stored Envelope v0 baseline JSON file ('-' for stdin if unused) "
+            "to classify findings as new, fixed, or persistent."
+        ),
+    )
+    parser.add_argument(
+        "--trend-out",
+        dest="trend_output_file",
+        default=None,
+        help=(
+            "Optional path to write a deterministic Trend Summary v0 JSON record "
+            "('-' for stdout if --out is not stdout). Requires --baseline."
         ),
     )
     in_specs, remaining_argv, extract_error = _extract_in_specs(argv)
@@ -280,6 +376,38 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
             print("error: stdin ('-') may only be used once", file=sys.stderr)
             return EXIT_USAGE_ERROR
 
+    if args.trend_output_file is not None and args.baseline_file is None:
+        print(
+            "error: --trend-out requires --baseline",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE_ERROR
+
+    if args.baseline_file == "-" and any(p == "-" for _, p in resolved_inputs):
+        print("error: stdin ('-') may only be used once", file=sys.stderr)
+        return EXIT_USAGE_ERROR
+
+    if args.trend_output_file is not None:
+        out_is_stdout = args.output_file is None or args.output_file == "-"
+        trend_is_stdout = args.trend_output_file == "-"
+        if out_is_stdout and trend_is_stdout:
+            print(
+                "error: --out and --trend-out cannot both write to stdout",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE_ERROR
+        if (
+            not out_is_stdout
+            and not trend_is_stdout
+            and os.path.abspath(args.output_file)
+            == os.path.abspath(args.trend_output_file)
+        ):
+            print(
+                "error: --out and --trend-out must point to different files",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE_ERROR
+
     ingested_at: str | None = None
     if args.ingested_at is not None:
         try:
@@ -287,6 +415,22 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
         except ValueError as exc:
             print(f"error: invalid --ingested-at timestamp: {exc}", file=sys.stderr)
             return EXIT_USAGE_ERROR
+
+    baseline_envelope: dict[str, Any] | None = None
+    if args.baseline_file is not None:
+        try:
+            baseline_raw = _read_input(args.baseline_file)
+        except FileNotFoundError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_USAGE_ERROR
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"error: failed to read baseline: {exc}", file=sys.stderr)
+            return EXIT_INPUT_ERROR
+        try:
+            baseline_envelope = parse_envelope_text(baseline_raw, label="baseline")
+        except BaselineError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_INPUT_ERROR
 
     parsed_envelopes: list[dict[str, Any]] = []
     for dialect, input_path in resolved_inputs:
@@ -346,6 +490,40 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
             file=sys.stderr,
         )
 
+    trend_serialized: str | None = None
+    if baseline_envelope is not None:
+        try:
+            baseline_diff = diff_envelopes(baseline_envelope, envelope)
+        except BaselineError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_INPUT_ERROR
+        envelope[EXT_BASELINE_DIFF] = baseline_diff.to_extension_dict()
+        print(
+            f"baseline: new={len(baseline_diff.new_ids)} "
+            f"fixed={len(baseline_diff.fixed_ids)} "
+            f"persistent={len(baseline_diff.persistent_ids)} "
+            f"(baseline_dups={baseline_diff.baseline_duplicates} "
+            f"current_dups={baseline_diff.current_duplicates})",
+            file=sys.stderr,
+        )
+
+        if args.trend_output_file is not None:
+            try:
+                trend_summary = build_trend_summary([baseline_envelope, envelope])
+            except (BaselineError, ValueError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return EXIT_INPUT_ERROR
+            trend_errors = validate_trend_summary(trend_summary)
+            if trend_errors:
+                for err in trend_errors:
+                    print(f"internal trend schema error: {err}", file=sys.stderr)
+                return EXIT_INPUT_ERROR
+            try:
+                trend_serialized = serialize_trend_summary(trend_summary)
+            except ValueError as exc:
+                print(f"internal serialization error: {exc}", file=sys.stderr)
+                return EXIT_INPUT_ERROR
+
     schema_errors = validate_envelope(envelope)
     if schema_errors:
         for err in schema_errors:
@@ -360,6 +538,8 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
 
     try:
         _write_output(args.output_file, serialized)
+        if trend_serialized is not None:
+            _write_output(args.trend_output_file, trend_serialized)
     except OSError as exc:
         print(f"error: failed to write output: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR
@@ -372,6 +552,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "validate":
         return _cmd_validate(args[1:])
+    if args and args[0] == "trend":
+        return _cmd_trend(args[1:])
     return _cmd_normalize(args)
 
 

@@ -1,0 +1,133 @@
+{
+  "engine": {
+    "name": "koality-findings-normalizer",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "findings": [
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "7b794c0a330ef159577bfee565d637c47f5126d2dca31a79b0ee8b8ad80e481a",
+      "finding_id": "0011231cc8f0ab4e45fc0564274565c28894f29c26fa268beeca35f6626eba7e",
+      "location": {
+        "path": "requirements.txt",
+        "purl": "pkg:pypi/example-lib@1.0.0"
+      },
+      "message": "Duplicate copy A.",
+      "rule_id": "CVE-2026-9901",
+      "rule_version": "1.0.0",
+      "scanner": {
+        "dialect_version": "2.1.0",
+        "name": "synthetic-sca",
+        "output_dialect": "sarif-2.1.0",
+        "version": "1.0.0"
+      },
+      "severity": "high",
+      "timestamps": {
+        "ingested_at": "2026-12-20T10:00:00Z",
+        "scan_time": "2026-12-20T10:00:00Z"
+      }
+    },
+    {
+      "confidence": "low",
+      "envelope_version": "0",
+      "evidence_hash": "7b794c0a330ef159577bfee565d637c47f5126d2dca31a79b0ee8b8ad80e481a",
+      "finding_id": "0011231cc8f0ab4e45fc0564274565c28894f29c26fa268beeca35f6626eba7e",
+      "location": {
+        "path": "requirements.txt",
+        "purl": "pkg:pypi/example-lib@1.0.0"
+      },
+      "message": "Duplicate copy B.",
+      "rule_id": "CVE-2026-9901",
+      "rule_version": "1.0.0",
+      "scanner": {
+        "dialect_version": "2.1.0",
+        "name": "synthetic-sca",
+        "output_dialect": "sarif-2.1.0",
+        "version": "1.0.0"
+      },
+      "severity": "low",
+      "timestamps": {
+        "ingested_at": "2026-12-20T10:00:00Z",
+        "scan_time": "2026-12-20T10:00:00Z"
+      }
+    },
+    {
+      "confidence": "medium",
+      "envelope_version": "0",
+      "evidence_hash": "c1e0c0684cfca68c6b871f49d6e2978dca6cd92f5489c53c412287e0271ea720",
+      "finding_id": "44de560d0f74f09e30b1f905a3312707e1be3f52ec9958ed8d955c8cb4232f55",
+      "location": {
+        "path": "src/api.py",
+        "start_line": 88
+      },
+      "message": "Severity upgraded in run 2.",
+      "rule_id": "SYN-PERSIST-002",
+      "rule_version": "1.0.0",
+      "scanner": {
+        "dialect_version": "2.1.0",
+        "name": "synthetic-sast",
+        "output_dialect": "sarif-2.1.0",
+        "version": "1.0.0"
+      },
+      "severity": "medium",
+      "timestamps": {
+        "ingested_at": "2026-12-20T10:00:00Z",
+        "scan_time": "2026-12-20T10:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "5cc6b963ce91d3e2274f858429acbcc00fe2924eba0887c29ce18927ceed0a29",
+      "finding_id": "4dd86c76df2cc9573eab86a557d6dec8a14732ae0601d780f7c4e4dca77a8ea6",
+      "location": {
+        "path": "src/legacy.py",
+        "start_line": 12
+      },
+      "message": "Removed in run 2.",
+      "rule_id": "SYN-FIXED-001",
+      "rule_version": "1.0.0",
+      "scanner": {
+        "dialect_version": "2.1.0",
+        "name": "synthetic-sast",
+        "output_dialect": "sarif-2.1.0",
+        "version": "1.0.0"
+      },
+      "severity": "high",
+      "timestamps": {
+        "ingested_at": "2026-12-20T10:00:00Z",
+        "scan_time": "2026-12-20T10:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "90a6ed51ab108cd20d0d58d3e6af6ac768a946fa8f2506a4a0eb6787936441de",
+      "finding_id": "e8db490e3e939ff9b258db920eb78f5430f6e89587ea9d722030b5a3a41df4e0",
+      "location": {
+        "path": "src/auth.py",
+        "start_line": 44
+      },
+      "message": "Still present.",
+      "rule_id": "SYN-PERSIST-001",
+      "rule_version": "1.0.0",
+      "scanner": {
+        "dialect_version": "2.1.0",
+        "name": "synthetic-sast",
+        "output_dialect": "sarif-2.1.0",
+        "version": "1.0.0"
+      },
+      "severity": "critical",
+      "timestamps": {
+        "ingested_at": "2026-12-20T10:00:00Z",
+        "scan_time": "2026-12-20T10:00:00Z"
+      }
+    }
+  ],
+  "pack": {
+    "name": "sarif-2.1.0",
+    "version": "0.1.0"
+  }
+}
