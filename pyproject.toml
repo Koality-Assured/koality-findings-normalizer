@@ -39,6 +39,7 @@ packages = ["src/findings_normalizer"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "schemas/findings-envelope-v0.schema.json" = "findings_normalizer/schemas/findings-envelope-v0.schema.json"
+"schemas/trend-summary-v0.schema.json" = "findings_normalizer/schemas/trend-summary-v0.schema.json"
 "packs" = "findings_normalizer/packs"
 
 [tool.hatch.build.targets.sdist]

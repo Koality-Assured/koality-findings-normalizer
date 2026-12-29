@@ -1,0 +1,404 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://koality-assured.github.io/koality-findings-normalizer/schemas/trend-summary-v0.schema.json",
+  "title": "Koality Findings Trend Summary v0",
+  "description": "Deterministic trend summary and baseline diff record keyed on finding_id across one or more Envelope v0 runs.",
+  "type": "object",
+  "required": [
+    "trend_schema_version",
+    "engine",
+    "summary",
+    "diff",
+    "runs",
+    "findings"
+  ],
+  "properties": {
+    "trend_schema_version": {
+      "const": "0"
+    },
+    "engine": {
+      "$ref": "#/$defs/component_version"
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "diff": {
+      "$ref": "#/$defs/diff"
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/run_summary"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/trend_finding"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "component_version": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "finding_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rfc3339_utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$"
+    },
+    "severity_counts": {
+      "type": "object",
+      "required": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ],
+      "properties": {
+        "critical": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "high": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "medium": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "low": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "info": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "diff": {
+      "type": "object",
+      "required": [
+        "new",
+        "fixed",
+        "persistent"
+      ],
+      "properties": {
+        "new": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/finding_id"
+          }
+        },
+        "fixed": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/finding_id"
+          }
+        },
+        "persistent": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/finding_id"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "run_count",
+        "baseline_total_findings",
+        "baseline_unique_findings",
+        "baseline_duplicate_count",
+        "current_total_findings",
+        "current_unique_findings",
+        "current_duplicate_count",
+        "new_count",
+        "fixed_count",
+        "persistent_count",
+        "new_by_severity",
+        "fixed_by_severity",
+        "persistent_by_severity"
+      ],
+      "properties": {
+        "run_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "baseline_total_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "baseline_unique_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "baseline_duplicate_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "current_total_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "current_unique_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "current_duplicate_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fixed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "persistent_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new_by_severity": {
+          "$ref": "#/$defs/severity_counts"
+        },
+        "fixed_by_severity": {
+          "$ref": "#/$defs/severity_counts"
+        },
+        "persistent_by_severity": {
+          "$ref": "#/$defs/severity_counts"
+        }
+      },
+      "additionalProperties": false
+    },
+    "run_summary": {
+      "type": "object",
+      "required": [
+        "run_index",
+        "engine",
+        "pack",
+        "total_findings",
+        "unique_findings",
+        "duplicate_count",
+        "by_severity",
+        "new_count",
+        "fixed_count",
+        "persistent_count",
+        "scan_time"
+      ],
+      "properties": {
+        "run_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "engine": {
+          "$ref": "#/$defs/component_version"
+        },
+        "pack": {
+          "$ref": "#/$defs/component_version"
+        },
+        "total_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unique_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicate_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "by_severity": {
+          "$ref": "#/$defs/severity_counts"
+        },
+        "new_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fixed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "persistent_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scan_time": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rfc3339_utc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "history_entry": {
+      "type": "object",
+      "required": [
+        "run_index",
+        "count",
+        "severity",
+        "confidence"
+      ],
+      "properties": {
+        "run_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "confidence": {
+          "$ref": "#/$defs/confidence"
+        }
+      },
+      "additionalProperties": false
+    },
+    "trend_finding": {
+      "type": "object",
+      "required": [
+        "finding_id",
+        "status",
+        "lifecycle",
+        "scanner_name",
+        "rule_id",
+        "rule_version",
+        "location_path",
+        "severity",
+        "confidence",
+        "first_seen_run_index",
+        "last_seen_run_index",
+        "runs_seen",
+        "history"
+      ],
+      "properties": {
+        "finding_id": {
+          "$ref": "#/$defs/finding_id"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "new",
+            "fixed",
+            "persistent"
+          ]
+        },
+        "lifecycle": {
+          "type": "string",
+          "enum": [
+            "active",
+            "resolved"
+          ]
+        },
+        "scanner_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "confidence": {
+          "$ref": "#/$defs/confidence"
+        },
+        "first_seen_run_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_seen_run_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runs_seen": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "history": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/history_entry"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
