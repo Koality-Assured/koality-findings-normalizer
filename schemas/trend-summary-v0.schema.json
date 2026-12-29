@@ -129,18 +129,21 @@
       "properties": {
         "new": {
           "type": "array",
+          "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/finding_id"
           }
         },
         "fixed": {
           "type": "array",
+          "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/finding_id"
           }
         },
         "persistent": {
           "type": "array",
+          "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/finding_id"
           }

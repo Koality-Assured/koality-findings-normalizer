@@ -39,6 +39,7 @@ from typing import Any
 from jsonschema import Draft202012Validator, FormatChecker
 
 from findings_normalizer import ENGINE_NAME, __version__
+from findings_normalizer.safe_io import has_disallowed_control_char
 from findings_normalizer.schema import (
     VALID_SEVERITIES,
     canonical_json,
@@ -51,7 +52,6 @@ TREND_SCHEMA_VERSION = "0"
 TREND_SCHEMA_FILENAME = "trend-summary-v0.schema.json"
 EXT_BASELINE_DIFF = "ext_normalizer_baseline_diff"
 
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 _HEX64_STRICT_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _RFC3339_UTC_STRICT_RE = re.compile(
     r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z\Z"
@@ -112,8 +112,8 @@ class BaselineDiff:
 
 
 def _check_no_control_chars(value: Any, field_name: str) -> None:
-    """Reject control characters before any stripping on identity/metadata strings."""
-    if isinstance(value, str) and _CONTROL_CHAR_RE.search(value):
+    """Reject control/format characters before any stripping on identity/metadata strings."""
+    if isinstance(value, str) and has_disallowed_control_char(value):
         raise BaselineError(
             f"Field {field_name!r} contains disallowed control character: {value!r}"
         )
@@ -506,6 +506,7 @@ def validate_trend_summary(
                             f"findings.{idx}.finding_id: must be 64 lowercase hex characters"
                         )
         runs = data.get("runs")
+        summary = data.get("summary")
         if isinstance(runs, list):
             for idx, run in enumerate(runs):
                 if isinstance(run, dict):
@@ -514,5 +515,117 @@ def validate_trend_summary(
                         errors.append(
                             f"runs.{idx}.scan_time: must be strict ASCII RFC 3339 UTC"
                         )
+            if isinstance(summary, dict) and isinstance(summary.get("run_count"), int):
+                if not isinstance(summary["run_count"], bool) and (
+                    summary["run_count"] != len(runs)
+                ):
+                    errors.append(
+                        f"summary.run_count: expected {len(runs)} to match len(runs), "
+                        f"got {summary['run_count']}"
+                    )
+
+        if isinstance(diff, dict) and isinstance(summary, dict):
+            bucket_sets: dict[str, set[str]] = {}
+            for bucket in ("new", "fixed", "persistent"):
+                entries = diff.get(bucket)
+                if isinstance(entries, list) and all(
+                    isinstance(item, str) for item in entries
+                ):
+                    seen_set = set(entries)
+                    if len(seen_set) != len(entries):
+                        errors.append(f"diff.{bucket}: duplicate finding_id entries")
+                    bucket_sets[bucket] = seen_set
+                    expected_count = summary.get(f"{bucket}_count")
+                    if (
+                        isinstance(expected_count, int)
+                        and not isinstance(expected_count, bool)
+                        and expected_count != len(entries)
+                    ):
+                        errors.append(
+                            f"summary.{bucket}_count: expected {len(entries)} to match "
+                            f"len(diff.{bucket}), got {expected_count}"
+                        )
+            for left, right in (
+                ("new", "fixed"),
+                ("new", "persistent"),
+                ("fixed", "persistent"),
+            ):
+                if left in bucket_sets and right in bucket_sets:
+                    overlap = sorted(bucket_sets[left] & bucket_sets[right])
+                    if overlap:
+                        errors.append(
+                            f"diff.{left}/diff.{right}: buckets must be disjoint "
+                            f"(overlap: {overlap[0]})"
+                        )
+
+        if isinstance(findings, list):
+            run_count = len(runs) if isinstance(runs, list) else None
+            for idx, entry in enumerate(findings):
+                if not isinstance(entry, dict):
+                    continue
+                first_seen = entry.get("first_seen_run_index")
+                last_seen = entry.get("last_seen_run_index")
+                runs_seen = entry.get("runs_seen")
+                history = entry.get("history")
+                if (
+                    isinstance(first_seen, int)
+                    and not isinstance(first_seen, bool)
+                    and isinstance(last_seen, int)
+                    and not isinstance(last_seen, bool)
+                    and first_seen > last_seen
+                ):
+                    errors.append(
+                        f"findings.{idx}.first_seen_run_index: "
+                        f"must be <= last_seen_run_index ({first_seen} > {last_seen})"
+                    )
+                if isinstance(history, list):
+                    if (
+                        isinstance(runs_seen, int)
+                        and not isinstance(runs_seen, bool)
+                        and runs_seen != len(history)
+                    ):
+                        errors.append(
+                            f"findings.{idx}.runs_seen: expected {len(history)} to match "
+                            f"len(history), got {runs_seen}"
+                        )
+                    prev_idx: int | None = None
+                    hist_indices: list[int] = []
+                    for h_idx, h_entry in enumerate(history):
+                        if not isinstance(h_entry, dict):
+                            continue
+                        r_idx = h_entry.get("run_index")
+                        if not isinstance(r_idx, int) or isinstance(r_idx, bool):
+                            continue
+                        if prev_idx is not None and r_idx <= prev_idx:
+                            errors.append(
+                                f"findings.{idx}.history.{h_idx}.run_index: "
+                                "must be strictly increasing"
+                            )
+                        if run_count is not None and r_idx >= run_count:
+                            errors.append(
+                                f"findings.{idx}.history.{h_idx}.run_index: "
+                                f"out of range for {run_count} runs ({r_idx})"
+                            )
+                        prev_idx = r_idx
+                        hist_indices.append(r_idx)
+                    if hist_indices:
+                        if (
+                            isinstance(first_seen, int)
+                            and not isinstance(first_seen, bool)
+                            and first_seen != hist_indices[0]
+                        ):
+                            errors.append(
+                                f"findings.{idx}.first_seen_run_index: "
+                                f"expected {hist_indices[0]}, got {first_seen}"
+                            )
+                        if (
+                            isinstance(last_seen, int)
+                            and not isinstance(last_seen, bool)
+                            and last_seen != hist_indices[-1]
+                        ):
+                            errors.append(
+                                f"findings.{idx}.last_seen_run_index: "
+                                f"expected {hist_indices[-1]}, got {last_seen}"
+                            )
 
     return sorted(errors)

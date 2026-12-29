@@ -10,9 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-from pathlib import Path
 from typing import Any, Sequence
 
 from findings_normalizer import __version__
@@ -28,7 +26,14 @@ from findings_normalizer.parsers.sarif import (
 )
 from findings_normalizer.parsers.semgrep import SEMGREP_DIALECT, parse_semgrep_text
 from findings_normalizer.parsers.trivy import TRIVY_DIALECT, parse_trivy_text
-from findings_normalizer.safe_io import read_regular_file_utf8, read_stdin_utf8
+from findings_normalizer.safe_io import (
+    UnsafeInputError,
+    paths_refer_to_same_target,
+    read_regular_file_utf8,
+    read_stdin_utf8,
+    validate_output_path,
+    write_text_atomic,
+)
 from findings_normalizer.schema import (
     build_envelope,
     normalize_rfc3339_utc,
@@ -72,7 +77,7 @@ def _read_input(path_arg: str) -> str:
 
 
 def _write_output(path_arg: str | None, content: str) -> None:
-    """Write deterministic raw UTF-8 LF output to file path or binary stdout."""
+    """Write deterministic raw UTF-8 LF output atomically to file or binary stdout."""
     normalized = content.replace("\r\n", "\n")
     if path_arg is None or path_arg == "-":
         buf = getattr(sys.stdout, "buffer", None)
@@ -83,10 +88,7 @@ def _write_output(path_arg: str | None, content: str) -> None:
             sys.stdout.write(normalized)
             sys.stdout.flush()
         return
-    out_path = Path(path_arg)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with out_path.open("w", encoding="utf-8", newline="\n") as fh:
-        fh.write(normalized)
+    write_text_atomic(path_arg, normalized)
 
 
 def _is_option_token(token: str) -> bool:
@@ -230,6 +232,9 @@ def _cmd_trend(argv: Sequence[str]) -> int:
 
     try:
         _write_output(args.output_file, serialized)
+    except UnsafeInputError as exc:
+        print(f"error: unsafe output path: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
     except OSError as exc:
         print(f"error: failed to write output: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR
@@ -387,20 +392,35 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
         print("error: stdin ('-') may only be used once", file=sys.stderr)
         return EXIT_USAGE_ERROR
 
+    out_is_stdout = args.output_file is None or args.output_file == "-"
+    trend_is_stdout = (
+        args.trend_output_file is not None and args.trend_output_file == "-"
+    )
+
+    if not out_is_stdout:
+        try:
+            validate_output_path(args.output_file)
+        except UnsafeInputError as exc:
+            print(f"error: unsafe --out path: {exc}", file=sys.stderr)
+            return EXIT_INPUT_ERROR
+
     if args.trend_output_file is not None:
-        out_is_stdout = args.output_file is None or args.output_file == "-"
-        trend_is_stdout = args.trend_output_file == "-"
         if out_is_stdout and trend_is_stdout:
             print(
                 "error: --out and --trend-out cannot both write to stdout",
                 file=sys.stderr,
             )
             return EXIT_USAGE_ERROR
+        if not trend_is_stdout:
+            try:
+                validate_output_path(args.trend_output_file)
+            except UnsafeInputError as exc:
+                print(f"error: unsafe --trend-out path: {exc}", file=sys.stderr)
+                return EXIT_INPUT_ERROR
         if (
             not out_is_stdout
             and not trend_is_stdout
-            and os.path.abspath(args.output_file)
-            == os.path.abspath(args.trend_output_file)
+            and paths_refer_to_same_target(args.output_file, args.trend_output_file)
         ):
             print(
                 "error: --out and --trend-out must point to different files",
@@ -540,6 +560,9 @@ def _cmd_normalize(argv: Sequence[str]) -> int:
         _write_output(args.output_file, serialized)
         if trend_serialized is not None:
             _write_output(args.trend_output_file, trend_serialized)
+    except UnsafeInputError as exc:
+        print(f"error: unsafe output path: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
     except OSError as exc:
         print(f"error: failed to write output: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR

@@ -761,3 +761,290 @@ def test_trend_cli_utf8_lf_stdout_subprocess_under_cp1252(tmp_path: Path) -> Non
     parsed = json.loads(proc.stdout.decode("utf-8"))
     assert parsed["findings"][0]["location_path"] == "src/café.py"
     assert validate_trend_summary(parsed) == []
+
+
+def test_normalize_rfc3339_utc_overflow_raises_value_error_and_cli_clean(
+    tmp_path: Path,
+) -> None:
+    from findings_normalizer.schema import normalize_rfc3339_utc
+
+    extreme_timestamps = (
+        "0001-01-01T00:00:00+05:30",
+        "9999-12-31T23:59:59-08:00",
+    )
+    sarif_in = str(FIXTURES / "sarif_basic.sarif.json")
+    for ts in extreme_timestamps:
+        with pytest.raises(ValueError, match="out of UTC range"):
+            normalize_rfc3339_utc(ts)
+
+        assert (
+            main(
+                [
+                    "--in",
+                    "sarif-2.1.0",
+                    sarif_in,
+                    "--ingested-at",
+                    ts,
+                ]
+            )
+            == EXIT_USAGE_ERROR
+        )
+
+        env = build_envelope(
+            pack_name="sarif-2.1.0",
+            pack_version="0.1.0",
+            findings=[_make_finding()],
+        )
+        env["findings"][0]["timestamps"]["ingested_at"] = ts
+        bad_env_file = tmp_path / "extreme_ts.json"
+        bad_env_file.write_text(json.dumps(env), encoding="utf-8")
+
+        assert main(["validate", str(bad_env_file)]) == EXIT_INPUT_ERROR
+        assert main(["trend", str(bad_env_file)]) == EXIT_INPUT_ERROR
+        assert (
+            main(
+                [
+                    "--in",
+                    "sarif-2.1.0",
+                    sarif_in,
+                    "--baseline",
+                    str(bad_env_file),
+                ]
+            )
+            == EXIT_INPUT_ERROR
+        )
+
+
+def test_output_path_collision_hardlink_casefold_and_atomic_write(
+    tmp_path: Path,
+) -> None:
+    from findings_normalizer.safe_io import write_text_atomic
+
+    sarif_in = str(FIXTURES / "sarif_basic.sarif.json")
+    base_path = tmp_path / "base.json"
+    _write_env(base_path, [])
+
+    # Hardlink collision -> EXIT_USAGE_ERROR (2), neither file overwritten.
+    file_a = tmp_path / "out_a.json"
+    file_b = tmp_path / "out_b.json"
+    file_a.write_text("sentinel-a\n", encoding="utf-8")
+    os.link(file_a, file_b)
+    assert (
+        main(
+            [
+                "--in",
+                "sarif-2.1.0",
+                sarif_in,
+                "--baseline",
+                str(base_path),
+                "--out",
+                str(file_a),
+                "--trend-out",
+                str(file_b),
+            ]
+        )
+        == EXIT_USAGE_ERROR
+    )
+    assert file_a.read_text(encoding="utf-8") == "sentinel-a\n"
+    assert file_b.read_text(encoding="utf-8") == "sentinel-a\n"
+
+    # Case-folding collision on Windows -> EXIT_USAGE_ERROR (2).
+    if os.name == "nt":
+        assert (
+            main(
+                [
+                    "--in",
+                    "sarif-2.1.0",
+                    sarif_in,
+                    "--baseline",
+                    str(base_path),
+                    "--out",
+                    str(tmp_path / "case_out.json"),
+                    "--trend-out",
+                    str(tmp_path / "CASE_OUT.JSON"),
+                ]
+            )
+            == EXIT_USAGE_ERROR
+        )
+        assert not (tmp_path / "case_out.json").exists()
+
+    # Unsafe --trend-out rejects before creating --out.
+    untouched_out = tmp_path / "should_not_exist.json"
+    assert (
+        main(
+            [
+                "--in",
+                "sarif-2.1.0",
+                sarif_in,
+                "--baseline",
+                str(base_path),
+                "--out",
+                str(untouched_out),
+                "--trend-out",
+                str(tmp_path / "bad_trend.json") + "/",
+            ]
+        )
+        == EXIT_INPUT_ERROR
+    )
+    assert not untouched_out.exists()
+
+    # Atomic write overwrites cleanly and leaves no .tmp artifacts behind.
+    atomic_target = tmp_path / "atomic_dir" / "result.json"
+    write_text_atomic(str(atomic_target), "first\r\n")
+    assert atomic_target.read_bytes() == b"first\n"
+    write_text_atomic(str(atomic_target), "second\n")
+    assert atomic_target.read_bytes() == b"second\n"
+    assert [p.name for p in atomic_target.parent.iterdir()] == ["result.json"]
+
+    # Output through Windows junction rejected and target untouched.
+    if os.name == "nt":
+        real_dir = tmp_path / "out_real_dir"
+        real_dir.mkdir()
+        real_file = real_dir / "keep.json"
+        real_file.write_text("do-not-overwrite\n", encoding="utf-8")
+        junction = tmp_path / "out_junction"
+        res = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(junction), str(real_dir)],
+            capture_output=True,
+            check=False,
+        )
+        if res.returncode == 0:
+            try:
+                assert (
+                    main(
+                        [
+                            "--in",
+                            "sarif-2.1.0",
+                            sarif_in,
+                            "--out",
+                            str(junction / "keep.json"),
+                        ]
+                    )
+                    == EXIT_INPUT_ERROR
+                )
+                assert real_file.read_text(encoding="utf-8") == "do-not-overwrite\n"
+            finally:
+                subprocess.run(
+                    ["cmd", "/c", "rmdir", str(junction)],
+                    capture_output=True,
+                    check=False,
+                )
+
+    # Output through POSIX symlink rejected where symlinks are allowed.
+    sym_target = tmp_path / "sym_out_real.json"
+    sym_target.write_text("keep-sym\n", encoding="utf-8")
+    sym_out = tmp_path / "sym_out_link.json"
+    try:
+        sym_out.symlink_to(sym_target)
+    except OSError:
+        return
+    assert (
+        main(["--in", "sarif-2.1.0", sarif_in, "--out", str(sym_out)])
+        == EXIT_INPUT_ERROR
+    )
+    assert sym_target.read_text(encoding="utf-8") == "keep-sym\n"
+
+
+def test_safe_io_windows_hazards_and_extended_controls(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from findings_normalizer.safe_io import _validate_path_string
+
+    # Cross-platform device namespaces and trailing separators.
+    for bad in (
+        "\\\\.\\NUL",
+        "\\\\?\\C:\\temp\\a.json",
+        "//./NUL",
+        "//?/C:/temp/a.json",
+        str(tmp_path / "file.json") + "/",
+        str(tmp_path / "file.json") + "\\",
+    ):
+        with pytest.raises(NonRegularFileError):
+            _validate_path_string(bad)
+
+    # Windows-specific hazards (exercised on both Windows and Linux CI).
+    with monkeypatch.context() as win_mp:
+        win_mp.setattr(os, "name", "nt")
+        for bad_drive_or_ads in (
+            "C:foo.json",
+            "D:foo.json",
+            "\\foo.json",
+            "/foo.json",
+            "foo.json:stream",
+            "C:\\dir\\foo.json::$DATA",
+        ):
+            with pytest.raises(UnsafeInputError):
+                _validate_path_string(bad_drive_or_ads)
+
+        for bad_dev in (
+            "CON",
+            "prn.json",
+            "AUX.txt",
+            "NUL",
+            "COM1.envelope.json",
+            "LPT9",
+            "C:\\dir\\NUL\\a.json",
+            "C:\\dir\\CON .json",
+        ):
+            with pytest.raises(NonRegularFileError):
+                _validate_path_string(bad_dev)
+
+    # C1 control characters and Unicode Cf format chars rejected in paths & trend.
+    for ch in ("\x85", "\x9b", "\u200b", "\u202e", "\ufeff"):
+        with pytest.raises(UnsafeInputError, match="control character"):
+            _validate_path_string(f"safe{ch}name.json")
+
+        bad_f = _make_finding(rule_id=f"SYN{ch}001")
+        bad_file = tmp_path / "cf_rule.json"
+        _write_env(bad_file, [bad_f])
+        assert main(["trend", str(bad_file)]) == EXIT_INPUT_ERROR
+
+
+def test_validate_trend_summary_cross_field_consistency() -> None:
+    run1 = json.loads((FIXTURES / "baseline_run1.envelope.json").read_text("utf-8"))
+    run2 = json.loads((FIXTURES / "baseline_run2.envelope.json").read_text("utf-8"))
+    base = build_trend_summary([run1, run2])
+    assert validate_trend_summary(base) == []
+
+    bad_run_count = copy.deepcopy(base)
+    bad_run_count["summary"]["run_count"] = 9
+    assert validate_trend_summary(bad_run_count) != []
+
+    bad_dup_diff = copy.deepcopy(base)
+    bad_dup_diff["diff"]["new"].append(bad_dup_diff["diff"]["new"][0])
+    assert validate_trend_summary(bad_dup_diff) != []
+
+    bad_overlap = copy.deepcopy(base)
+    bad_overlap["diff"]["fixed"].append(bad_overlap["diff"]["new"][0])
+    assert validate_trend_summary(bad_overlap) != []
+
+    bad_count = copy.deepcopy(base)
+    bad_count["summary"]["new_count"] = 42
+    assert validate_trend_summary(bad_count) != []
+
+    bad_span = copy.deepcopy(base)
+    bad_span["findings"][0]["first_seen_run_index"] = 2
+    bad_span["findings"][0]["last_seen_run_index"] = 1
+    assert validate_trend_summary(bad_span) != []
+
+    bad_runs_seen = copy.deepcopy(base)
+    bad_runs_seen["findings"][0]["runs_seen"] = 99
+    assert validate_trend_summary(bad_runs_seen) != []
+
+    bad_hist_order = copy.deepcopy(base)
+    bad_hist_order["findings"][0]["history"][1]["run_index"] = 0
+    assert validate_trend_summary(bad_hist_order) != []
+
+
+def test_read_stdin_stringio_bounded_read(monkeypatch) -> None:
+    requested_sizes: list[int] = []
+
+    class _CountingStringIO(io.StringIO):
+        def read(self, size: int | None = -1) -> str:
+            requested_sizes.append(-1 if size is None else size)
+            return super().read(size)
+
+    monkeypatch.setattr("sys.stdin", _CountingStringIO("0123456789abcdef"))
+    with pytest.raises(FileTooLargeError):
+        read_stdin_utf8(max_bytes=5)
+    assert requested_sizes == [6]
