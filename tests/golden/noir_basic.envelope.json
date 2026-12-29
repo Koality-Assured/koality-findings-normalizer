@@ -1,0 +1,130 @@
+{
+  "engine": {
+    "name": "koality-findings-normalizer",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "findings": [
+    {
+      "confidence": "low",
+      "envelope_version": "0",
+      "evidence_hash": "e5c6f2f2c093bc6fb340257bc93a7682bb08a934cae243fe692dd4d558856a2a",
+      "finding_id": "2f9065534a65019f9124e993a8a2d5690a8977e76bb64c23cf73b6d68dd591f9",
+      "location": {
+        "endpoint": "/healthz",
+        "method": "GET",
+        "path": "unknown"
+      },
+      "rule_id": "GET /healthz",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "1",
+        "name": "noir",
+        "output_dialect": "noir-json",
+        "version": "0.19.0"
+      },
+      "severity": "info",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "low",
+      "envelope_version": "0",
+      "evidence_hash": "da8f39e450a0694d249900c4bddc9d71892902e1f67f1abbeaf9c259683438bf",
+      "finding_id": "8ba7e79f018394989030e082415a2d06ef6cdb6bbbe1641d031a179cd8a8e7ff",
+      "location": {
+        "endpoint": "/api/v1/users/{id}",
+        "method": "GET",
+        "path": "src/routes/users.py",
+        "start_line": 42
+      },
+      "rule_id": "GET /api/v1/users/{id}",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "1",
+        "name": "noir",
+        "output_dialect": "noir-json",
+        "version": "0.19.0"
+      },
+      "severity": "info",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "low",
+      "envelope_version": "0",
+      "evidence_hash": "dc91299e4dde14b4ba10d379c8e6e6329ef41ff461cf5d58195970cc5569db61",
+      "finding_id": "9d4e824cec93a0c8d7fa9ddf9f7dffd73e83ff79ec798d12e0d3868c1651c3be",
+      "location": {
+        "path": "src/flags.py"
+      },
+      "message": "Synthetic unmapped severity passive finding",
+      "rule_id": "synthetic-unmapped-passive",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "1",
+        "name": "noir",
+        "output_dialect": "noir-json",
+        "version": "0.19.0"
+      },
+      "severity": "info",
+      "severity_raw": "SEVERE_CUSTOM",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "low",
+      "envelope_version": "0",
+      "evidence_hash": "3e0894397f19b95999969ec9b34658c0fd4343d5bf885e20aa6d7dfbf0baf4d8",
+      "finding_id": "cbe5a1480af3cb14068ff38fa93b01e91c9ecd90608275036c5416a74ac80317",
+      "location": {
+        "path": "src/settings.py",
+        "start_line": 9
+      },
+      "message": "Synthetic debug configuration detected",
+      "rule_id": "synthetic-debug-flag",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "1",
+        "name": "noir",
+        "output_dialect": "noir-json",
+        "version": "0.19.0"
+      },
+      "severity": "high",
+      "severity_raw": "high",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "low",
+      "envelope_version": "0",
+      "evidence_hash": "1c40733ef100454f7780080c76192c14bf15484c657bfec1a6520f7132d1cf7e",
+      "finding_id": "de9c9969ce90b2f869e1d648b712142ad00d9597d92bc02bc74ddc54e5f915ed",
+      "location": {
+        "endpoint": "/api/v1/orders",
+        "method": "POST",
+        "path": "src/routes/orders.py"
+      },
+      "rule_id": "POST /api/v1/orders",
+      "rule_version": null,
+      "scanner": {
+        "dialect_version": "1",
+        "name": "noir",
+        "output_dialect": "noir-json",
+        "version": "0.19.0"
+      },
+      "severity": "info",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    }
+  ],
+  "pack": {
+    "name": "noir",
+    "version": "0.1.0"
+  }
+}

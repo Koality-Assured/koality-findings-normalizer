@@ -1,0 +1,81 @@
+{
+  "version": "0.19.0",
+  "endpoints": [
+    {
+      "url": "/api/v1/users/{id}",
+      "method": "GET",
+      "params": [
+        {
+          "name": "id",
+          "value": "",
+          "param_type": "path",
+          "tags": []
+        }
+      ],
+      "details": {
+        "code_paths": [
+          {
+            "path": "./src/routes/users.py",
+            "line": 42
+          }
+        ]
+      },
+      "protocol": "http",
+      "tags": ["api"]
+    },
+    {
+      "url": "https://app.invalid/api/v1/orders",
+      "method": "post",
+      "params": [
+        {
+          "name": "item_id",
+          "value": "",
+          "param_type": "json",
+          "tags": []
+        }
+      ],
+      "details": {
+        "code_paths": [
+          {
+            "path": "/workspace/src/routes/orders.py"
+          }
+        ]
+      },
+      "protocol": "http",
+      "tags": []
+    },
+    {
+      "url": "/healthz",
+      "method": "GET",
+      "params": [],
+      "details": {
+        "code_paths": []
+      },
+      "protocol": "http",
+      "tags": []
+    }
+  ],
+  "passive_results": [
+    {
+      "id": "synthetic-debug-flag",
+      "info": {
+        "name": "Synthetic debug configuration detected",
+        "author": ["synthetic"],
+        "severity": "high",
+        "description": "Synthetic passive rule finding for fixture testing."
+      },
+      "match": "DEBUG = True",
+      "file": "./src/settings.py",
+      "line": 9
+    },
+    {
+      "id": "synthetic-unmapped-passive",
+      "info": {
+        "name": "Synthetic unmapped severity passive finding",
+        "severity": "SEVERE_CUSTOM"
+      },
+      "match": "FLAG = 1",
+      "file": "src/flags.py"
+    }
+  ]
+}

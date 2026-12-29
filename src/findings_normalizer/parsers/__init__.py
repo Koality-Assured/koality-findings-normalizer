@@ -6,6 +6,18 @@ from findings_normalizer.parsers.checkov import (
     parse_checkov_dict,
     parse_checkov_text,
 )
+from findings_normalizer.parsers.grype import (
+    GRYPE_DIALECT,
+    GrypeParseError,
+    parse_grype_dict,
+    parse_grype_text,
+)
+from findings_normalizer.parsers.noir import (
+    NOIR_DIALECT,
+    NoirParseError,
+    parse_noir_dict,
+    parse_noir_text,
+)
 from findings_normalizer.parsers.sarif import (
     SARIF_PACK_NAME,
     SARIF_PACK_VERSION,
@@ -31,6 +43,10 @@ from findings_normalizer.parsers.trivy import (
 __all__ = [
     "CHECKOV_DIALECT",
     "CheckovParseError",
+    "GRYPE_DIALECT",
+    "GrypeParseError",
+    "NOIR_DIALECT",
+    "NoirParseError",
     "ParseError",
     "SARIF_PACK_NAME",
     "SARIF_PACK_VERSION",
@@ -42,6 +58,10 @@ __all__ = [
     "normalize_path",
     "parse_checkov_dict",
     "parse_checkov_text",
+    "parse_grype_dict",
+    "parse_grype_text",
+    "parse_noir_dict",
+    "parse_noir_text",
     "parse_sarif_dict",
     "parse_sarif_text",
     "parse_semgrep_dict",
