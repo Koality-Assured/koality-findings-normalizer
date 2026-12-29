@@ -1,0 +1,21 @@
+{
+  "name": "noir",
+  "version": "0.1.0",
+  "output_dialect": "noir-json",
+  "default_dialect_version": "1",
+  "severity_map": {
+    "CRITICAL": "critical",
+    "HIGH": "high",
+    "MEDIUM": "medium",
+    "LOW": "low",
+    "INFO": "info",
+    "UNKNOWN": "info"
+  },
+  "default_severity": "info",
+  "confidence_map": {},
+  "default_confidence": "low",
+  "sources": {
+    "output_formats": "https://owasp-noir.github.io/noir/usage/output_formats/",
+    "repository": "https://github.com/owasp-noir/noir"
+  }
+}

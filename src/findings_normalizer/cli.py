@@ -18,6 +18,8 @@ from findings_normalizer import __version__
 from findings_normalizer.dedupe import dedupe_envelope_with_stats
 from findings_normalizer.packs import PackError
 from findings_normalizer.parsers.checkov import CHECKOV_DIALECT, parse_checkov_text
+from findings_normalizer.parsers.grype import GRYPE_DIALECT, parse_grype_text
+from findings_normalizer.parsers.noir import NOIR_DIALECT, parse_noir_text
 from findings_normalizer.parsers.sarif import (
     SARIF_DIALECT,
     ParseError,
@@ -45,6 +47,8 @@ _PARSERS = {
     SEMGREP_DIALECT: parse_semgrep_text,
     TRIVY_DIALECT: parse_trivy_text,
     CHECKOV_DIALECT: parse_checkov_text,
+    GRYPE_DIALECT: parse_grype_text,
+    NOIR_DIALECT: parse_noir_text,
 }
 SUPPORTED_DIALECTS = tuple(_PARSERS.keys())
 

@@ -1,0 +1,22 @@
+{
+  "name": "grype",
+  "version": "0.1.0",
+  "output_dialect": "grype-json",
+  "default_dialect_version": "16",
+  "severity_map": {
+    "CRITICAL": "critical",
+    "HIGH": "high",
+    "MEDIUM": "medium",
+    "LOW": "low",
+    "NEGLIGIBLE": "info",
+    "UNKNOWN": "info"
+  },
+  "default_severity": "info",
+  "confidence_map": {},
+  "default_confidence": "medium",
+  "sources": {
+    "reference": "https://oss.anchore.com/docs/reference/",
+    "schema": "https://github.com/anchore/grype/tree/main/schema/grype",
+    "severity": "https://oss.anchore.com/docs/guides/vulnerability/"
+  }
+}

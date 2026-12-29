@@ -20,24 +20,26 @@
 
 ---
 
-## Status: Slice 3 (Envelope v0 + SARIF 2.1.0, Semgrep, Trivy, Checkov + Dedupe)
+## Status: Slices 0–3 Complete (All Six Dialects + Envelope v0 + Dedupe)
 
-This repository implements **Slice 0**, **Slice 1**, and **Slice 3** of `koality-findings-normalizer` (POC bar: **SARIF + Semgrep + Trivy ingests → one envelope, deduped**):
+This repository implements **Slice 0**, **Slice 1**, **Slice 2**, and **Slice 3** of `koality-findings-normalizer` (all six dialects ingested into one deterministic, deduped envelope v0):
 
 - **Frozen findings envelope v0 schema** at [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json) (JSON Schema Draft 2020-12), including explicit `end_line >= start_line` validation.
 - **Versioned dialect parsing packs** under [`packs/`](packs/) (bundled into wheels via Hatchling `force-include`), keeping severity and confidence translation tables in pack data files separate from the engine:
   - `semgrep` (`--in semgrep`, Semgrep `--json`)
   - `trivy` (`--in trivy`, Trivy `--format json` `Vulnerabilities` with `purl` and `Misconfigurations` with `CauseMetadata` lines/snippets; non-line-addressed dependency findings omit `start_line`)
   - `checkov` (`--in checkov`, Checkov `--output json` single dict or list of `check_type` dicts)
+  - `grype` (`--in grype`, Grype `-o json` schema v16 `matches` with package `purl` in `location.purl`; `ignoredMatches` validated and excluded; non-line-addressed dependency findings omit `start_line`)
+  - `noir` (`--in noir`, OWASP Noir `-f json` `endpoints` with `location.method`/`location.endpoint` and optional `passive_results`; missing endpoint severity defaults to `info` with confidence `low`, never invented)
   - Documented per-cell source citations live in [`packs/README.md`](packs/README.md).
 - **SARIF 2.1.0 parser** handling multi-`run` files, `tool.extensions[].rules[]`, `ruleIndex` lookups (skipped when an explicit `ruleId`/`rule.id` disagrees), strict string-only `partialFingerprints` passthrough, primary-location selection (`locations[0]` only), and safe absolute-to-relative URI/path normalization (`file://`, `uriBaseId` / `%SRCROOT%`, Windows backslashes, absolute `--repo-root` stripping, UNC/network path rejection, null-byte rejection before and after percent-decoding, and `../` traversal rejection on both `artifactLocation.uri` and `logicalLocations`).
-- **Within-run deterministic deduplication (`--dedupe`) and multi-input merge**: repeatable `--in <dialect> <file>` pairs merge SARIF, Semgrep, Trivy, and Checkov reports into a single schema-valid envelope v0 JSON. Exact within-run duplicates collapse on `(scanner.name, rule_id, rule_version, normalized location, evidence_hash)` with cross-scanner dedupe strictly **off** at v0. Documented normalization rules, survivor selection, and false-merge guards live in [`docs/dedupe.md`](docs/dedupe.md).
-- **Strict RFC 8259 JSON & schema hardening**: rejects `NaN`, `Infinity`, `-Infinity`, lone UTF-16 surrogates, trailing `\n`/`\r` on `finding_id`, `evidence_hash`, `timestamps.*`, and `ext_*` keys, and excessive nesting (`RecursionError`) with exit code `3`.
+- **Within-run deterministic deduplication (`--dedupe`) and multi-input merge**: repeatable `--in <dialect> <file>` pairs merge SARIF, Semgrep, Trivy, Checkov, Grype, and Noir reports into a single schema-valid envelope v0 JSON. Exact within-run duplicates collapse on `(scanner.name, rule_id, rule_version, normalized location, evidence_hash)` with cross-scanner dedupe strictly **off** at v0. Documented normalization rules, survivor selection, and false-merge guards live in [`docs/dedupe.md`](docs/dedupe.md).
+- **Strict RFC 8259 JSON & schema hardening**: rejects `NaN`, `Infinity`, `-Infinity`, non-finite floats (e.g. `1e309`), duplicate object keys, lone UTF-16 surrogates, trailing `\n`/`\r` on `finding_id`, `evidence_hash`, `timestamps.*`, and `ext_*` keys, and excessive nesting depth (`> 128` / `RecursionError`) with exit code `3`.
 - **Deterministic serialization & IDs**: sorted keys, 2-space indent, raw UTF-8 LF binary stdout (safe on Windows `cp1252`), trailing newline, fully deterministic finding sort order with canonical JSON tie-breaking, and stable SHA-256 `finding_id` / `evidence_hash` values.
-- **`koality-normalizer` CLI** (named to avoid collision with `charset-normalizer`'s `normalizer` script) for converting SARIF 2.1.0, Semgrep, Trivy, and Checkov outputs into envelope v0 JSON and validating envelopes (`koality-normalizer validate <file>`).
+- **`koality-normalizer` CLI** (named to avoid collision with `charset-normalizer`'s `normalizer` script) for converting SARIF 2.1.0, Semgrep, Trivy, Checkov, Grype, and OWASP Noir outputs into envelope v0 JSON and validating envelopes (`koality-normalizer validate <file>`).
 - **No LLM calls and no network calls** in the scan/ingest path.
 
-Capabilities planned for later slices (Slice 2 Grype/Noir dialects, Slice 4 baseline diffs, Slice 5 CI gate mode, Slice 6 GHCR packaging) are **not implemented yet** — see [Roadmap](#roadmap) below.
+Capabilities planned for later slices (Slice 4 baseline diffs, Slice 5 CI gate mode, Slice 6 GHCR packaging) are **not implemented yet** — see [Roadmap](#roadmap) below.
 
 ## Install
 
@@ -67,10 +69,12 @@ cat scan.sarif | koality-normalizer --in sarif-2.1.0 - --out -
 # Alternative input flag
 koality-normalizer --in sarif-2.1.0 --in-file scan.sarif --out findings.json
 
-# Convert Semgrep, Trivy, or Checkov JSON reports via versioned packs
+# Convert Semgrep, Trivy, Checkov, Grype, or OWASP Noir JSON reports via versioned packs
 koality-normalizer --in semgrep semgrep.json --repo-root /workspace --out findings.json
 koality-normalizer --in trivy trivy.json --out findings.json
 koality-normalizer --in checkov checkov.json --out findings.json
+koality-normalizer --in grype grype.json --out findings.json
+koality-normalizer --in noir noir.json --repo-root /workspace --out findings.json
 
 # POC combined demo: SARIF + Semgrep + Trivy -> one deduped envelope v0 JSON
 koality-normalizer \
@@ -105,7 +109,7 @@ Canonical schema: [`schemas/findings-envelope-v0.schema.json`](schemas/findings-
 | --- | --- | --- |
 | `envelope_version` | `"0"` | Frozen schema version constant. |
 | `engine` | `{name, version}` | Normalizer engine identity and version. |
-| `pack` | `{name, version}` | Versioned parsing pack identity (e.g. `sarif-2.1.0`, `semgrep`, `trivy`, `checkov`, each `0.1.0`; `multi` when merging multiple `--in` inputs). |
+| `pack` | `{name, version}` | Versioned parsing pack identity (e.g. `sarif-2.1.0`, `semgrep`, `trivy`, `checkov`, `grype`, `noir`, each `0.1.0`; `multi` when merging multiple `--in` inputs). |
 | `findings` | `finding[]` | Deterministically sorted normalized findings. |
 | `ext_normalizer_packs` | `{name, version}[]` (optional) | Sorted unique list of contributing dialect packs emitted in multi-input merge mode. |
 | `ext_normalizer_dedupe_input_count` | integer (optional) | Total findings entering within-run deduplication when `--dedupe` is enabled. |
@@ -156,7 +160,7 @@ pytest tests
 | --- | --- | --- |
 | Slice 0 | Frozen envelope v0 schema, SARIF 2.1.0 ingest, `koality-normalizer` CLI, `validate` subcommand, golden tests | **Implemented** |
 | Slice 1 | Semgrep, Trivy, and Checkov JSON dialect packs (`packs/*.json` + documented severity tables) | **Implemented** |
-| Slice 2 | Grype (v16) and OWASP Noir JSON dialect packs | Planned |
+| Slice 2 | Grype (v16) and OWASP Noir JSON dialect packs | **Implemented** |
 | Slice 3 | Within-run deterministic dedupe (`--dedupe`), multi-input merge, and false-merge guards ([`docs/dedupe.md`](docs/dedupe.md)) | **Implemented** |
 | Slice 4 | Baseline diff (`--baseline`) and trend views | Planned |
 | Slice 5 | CI gate mode (`--gate`, exit code `1`) and bounded SARIF 2.1.0 re-emission | Planned |

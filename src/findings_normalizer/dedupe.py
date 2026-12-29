@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from findings_normalizer.parsers.grype import GRYPE_SCANNER_NAME
 from findings_normalizer.parsers.sarif import _WINDOWS_DRIVE_RE, normalize_path
 from findings_normalizer.parsers.trivy import (
     TRIVY_SCANNER_NAME,
@@ -130,7 +131,7 @@ def _normalize_finding_path(
         raise ValueError(f"Path contains null byte: {raw_path!r}")
 
     if (
-        scanner_name == TRIVY_SCANNER_NAME
+        scanner_name in (TRIVY_SCANNER_NAME, GRYPE_SCANNER_NAME)
         and not text.lower().startswith("file://")
         and not _WINDOWS_DRIVE_RE.match(decoded)
         and ":" in decoded

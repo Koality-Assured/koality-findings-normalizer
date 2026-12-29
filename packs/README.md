@@ -11,6 +11,8 @@ All packs preserve the scanner's raw value in `severity_raw` whenever declared. 
 | [`semgrep.json`](semgrep.json) | `semgrep` | `semgrep-json` | `0.1.0` | `1` | `medium` |
 | [`trivy.json`](trivy.json) | `trivy` | `trivy-json` | `0.1.0` | `unknown` | `medium` |
 | [`checkov.json`](checkov.json) | `checkov` | `checkov-json` | `0.1.0` | `unknown` | `medium` |
+| [`grype.json`](grype.json) | `grype` | `grype-json` | `0.1.0` | `16` | `medium` |
+| [`noir.json`](noir.json) | `noir` | `noir-json` | `0.1.0` | `1` | `low` |
 
 ## Severity Mapping Tables (with Per-Cell Source Citations)
 
@@ -64,6 +66,38 @@ Source fields: `results.failed_checks[].severity` (case-insensitive lookup via u
 | *(unmapped / null / absent)* | `info` | Envelope v0 fallback; declared non-null raw value preserved in `severity_raw`. | Frozen envelope v0 contract |
 
 Checkov JSON output does not include a separate confidence field; pack default is `medium`.
+
+### Grype (`grype.json`)
+
+Source fields: `matches[].vulnerability.severity` (case-insensitive lookup via uppercase key). `ignoredMatches` entries are validated as objects when present and excluded from active findings. Declared `schema.version` accepts forward-compatible dotted numeric strings matching `\A[0-9]+(?:\.[0-9]+)*\Z` (default `"16"`); invalid or control-character values are rejected. Package coordinates populate `location.purl` from `matches[].artifact.purl`; dependency findings omit `start_line`/`end_line`.
+
+| Raw value | Mapped severity | Rationale | Source citation |
+| --- | --- | --- | --- |
+| `CRITICAL` | `critical` | Direct match (CVSS 9.0–10.0 tier). | [Anchore Grype Reference](https://oss.anchore.com/docs/reference/); [Grype Vulnerability Guide](https://oss.anchore.com/docs/guides/vulnerability/); [Grype Schema](https://github.com/anchore/grype/tree/main/schema/grype) |
+| `HIGH` | `high` | Direct match (CVSS 7.0–8.9 tier). | [Anchore Grype Reference](https://oss.anchore.com/docs/reference/); [Grype Vulnerability Guide](https://oss.anchore.com/docs/guides/vulnerability/); [Grype Schema](https://github.com/anchore/grype/tree/main/schema/grype) |
+| `MEDIUM` | `medium` | Direct match (CVSS 4.0–6.9 tier). | [Anchore Grype Reference](https://oss.anchore.com/docs/reference/); [Grype Vulnerability Guide](https://oss.anchore.com/docs/guides/vulnerability/); [Grype Schema](https://github.com/anchore/grype/tree/main/schema/grype) |
+| `LOW` | `low` | Direct match (CVSS 0.1–3.9 tier). | [Anchore Grype Reference](https://oss.anchore.com/docs/reference/); [Grype Vulnerability Guide](https://oss.anchore.com/docs/guides/vulnerability/); [Grype Schema](https://github.com/anchore/grype/tree/main/schema/grype) |
+| `NEGLIGIBLE` | `info` | Minimal/informational tier below `low`; raw value preserved in `severity_raw`. | [Grype Vulnerability Guide](https://oss.anchore.com/docs/guides/vulnerability/); [Grype Schema](https://github.com/anchore/grype/tree/main/schema/grype) |
+| `UNKNOWN` | `info` | Upstream severity unassigned or undetermined; never invent a risk level. | [Grype Vulnerability Guide](https://oss.anchore.com/docs/guides/vulnerability/); Frozen envelope v0 contract |
+| *(unmapped / absent)* | `info` | Envelope v0 fallback; declared raw value preserved in `severity_raw`. | Frozen envelope v0 contract |
+
+Grype match JSON does not declare a normalized confidence enum; pack default is `medium`.
+
+### OWASP Noir (`noir.json`)
+
+Source fields: `endpoints[].severity` (normally omitted in endpoint discovery output) and `passive_results[].info.severity` (when passive scanning `-P` is enabled), case-insensitive lookup via uppercase key. Endpoint findings populate `location.method` and `location.endpoint` (with optional `details.code_paths[0].path` and `details.code_paths[0].line`).
+
+| Raw value | Mapped severity | Rationale | Source citation |
+| --- | --- | --- | --- |
+| `CRITICAL` | `critical` | Direct match for declared critical findings (e.g. passive rules). | [OWASP Noir Output Formats](https://owasp-noir.github.io/noir/usage/output_formats/); [OWASP Noir](https://github.com/owasp-noir/noir) |
+| `HIGH` | `high` | Direct match for declared high findings. | [OWASP Noir Output Formats](https://owasp-noir.github.io/noir/usage/output_formats/); [OWASP Noir](https://github.com/owasp-noir/noir) |
+| `MEDIUM` | `medium` | Direct match for declared medium findings. | [OWASP Noir Output Formats](https://owasp-noir.github.io/noir/usage/output_formats/); [OWASP Noir](https://github.com/owasp-noir/noir) |
+| `LOW` | `low` | Direct match for declared low findings. | [OWASP Noir Output Formats](https://owasp-noir.github.io/noir/usage/output_formats/); [OWASP Noir](https://github.com/owasp-noir/noir) |
+| `INFO` | `info` | Direct informational match. | [OWASP Noir Output Formats](https://owasp-noir.github.io/noir/usage/output_formats/); [OWASP Noir](https://github.com/owasp-noir/noir) |
+| `UNKNOWN` | `info` | Unclassified severity; never invent a risk level. | [OWASP Noir Output Formats](https://owasp-noir.github.io/noir/usage/output_formats/); Frozen envelope v0 contract |
+| *(unmapped / absent)* | `info` | Endpoint discovery omits severity; default to `info` with raw value preserved when declared. | Frozen envelope v0 contract |
+
+OWASP Noir JSON output does not emit a confidence field; pack default is **`low`** per envelope v0 contract (do not invent higher confidence for static endpoint inventory).
 
 ## Pack Versioning Rule
 

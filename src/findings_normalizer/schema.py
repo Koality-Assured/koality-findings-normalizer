@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.resources
 import json
+import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ _LOCATION_HASH_FIELDS = (
     "endpoint",
 )
 _LONE_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+_MAX_JSON_DEPTH = 128
 _HEX64_LOOSE_RE = re.compile(r"^[0-9a-f]{64}$")
 _HEX64_STRICT_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _RFC3339_UTC_LOOSE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$")
@@ -72,16 +74,71 @@ def _reject_lone_surrogates(obj: Any) -> None:
             stack.extend(current)
 
 
+def _check_json_depth(text: str, max_depth: int = _MAX_JSON_DEPTH) -> None:
+    """Reject JSON input exceeding max_depth iteratively without recursion."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "[" or ch == "{":
+            depth += 1
+            if depth > max_depth:
+                raise ValueError(
+                    f"JSON nesting depth exceeds maximum allowed ({max_depth})"
+                )
+        elif ch == "]" or ch == "}":
+            if depth > 0:
+                depth -= 1
+
+
+def _parse_strict_float(token: str) -> float:
+    """Parse a JSON float token and reject values overflowing to non-finite floats."""
+    val = float(token)
+    if not math.isfinite(val):
+        raise ValueError(f"Non-finite float not allowed in JSON input: {token!r}")
+    return val
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Construct a dict from JSON object pairs while rejecting duplicate keys."""
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"Duplicate JSON key not allowed: {key!r}")
+        obj[key] = value
+    return obj
+
+
 def _reject_json_constant(token: str) -> Any:
     """Reject non-RFC-8259 JSON constants (NaN, Infinity, -Infinity)."""
     raise ValueError(f"Non-standard JSON constant not allowed: {token!r}")
 
 
 def strict_json_loads(text: str) -> Any:
-    """Parse JSON strictly per RFC 8259, rejecting NaN/Infinity/-Infinity and lone surrogates."""
+    """Parse JSON strictly per RFC 8259.
+
+    Rejects NaN/Infinity/-Infinity, non-finite floats, duplicate object keys,
+    lone UTF-16 surrogates, and excessive nesting depth.
+    """
     if _LONE_SURROGATE_RE.search(text):
         raise ValueError("Lone UTF-16 surrogate not allowed in JSON input")
-    parsed = json.loads(text, parse_constant=_reject_json_constant)
+    _check_json_depth(text)
+    parsed = json.loads(
+        text,
+        parse_constant=_reject_json_constant,
+        parse_float=_parse_strict_float,
+        object_pairs_hook=_reject_duplicate_keys,
+    )
     _reject_lone_surrogates(parsed)
     return parsed
 
