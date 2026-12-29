@@ -65,7 +65,9 @@ _PRECISION_TO_CONFIDENCE: dict[str, str] = {
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:(?:[/\\]|$)")
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _NETWORK_DOUBLE_SLASH_RE = re.compile(r"^//[^/]")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 _MAX_BASE_ID_DEPTH = 16
+_MAX_UNQUOTE_PASSES = 8
 
 
 class ParseError(ValueError):
@@ -76,19 +78,62 @@ class SarifParseError(ParseError):
     """Raised when input is not valid SARIF 2.1.0 or contains unsafe paths."""
 
 
-def _reject_null_byte(value: str, raw: str) -> None:
+def _reject_control_chars(value: str, raw: str) -> None:
     if "\x00" in value:
         raise SarifParseError(f"Path contains null byte: {raw!r}")
+    if _CONTROL_CHAR_RE.search(value):
+        raise SarifParseError(f"Path contains control character: {raw!r}")
+
+
+def _reject_null_byte(value: str, raw: str) -> None:
+    _reject_control_chars(value, raw)
+
+
+def _check_encoded_traversal_and_schemes(text: str, raw: str) -> str:
+    """Decode percent-encoding once for path output while checking multi-pass bypasses.
+
+    Rejects control characters, UNC/network prefixes, disallowed URI schemes,
+    and double-encoded '..' traversal segments revealed by repeated unquoting.
+    """
+    first_decoded = unquote(text) if "%" in text else text
+    _reject_control_chars(first_decoded, raw)
+    if first_decoded.startswith("\\\\") or _NETWORK_DOUBLE_SLASH_RE.match(
+        first_decoded
+    ):
+        raise SarifParseError(f"Unsupported UNC/network path: {raw!r}")
+    if _SCHEME_RE.match(first_decoded) and not _WINDOWS_DRIVE_RE.match(first_decoded):
+        raise SarifParseError(f"Unsupported URI scheme in artifact path: {raw!r}")
+
+    current = first_decoded
+    for pass_idx in range(1, _MAX_UNQUOTE_PASSES + 1):
+        if "%" not in current:
+            break
+        nxt = unquote(current)
+        if nxt == current:
+            break
+        if pass_idx == _MAX_UNQUOTE_PASSES:
+            raise SarifParseError(f"Excessive percent-encoding in path: {raw!r}")
+        _reject_control_chars(nxt, raw)
+        if nxt.startswith("\\\\") or _NETWORK_DOUBLE_SLASH_RE.match(nxt):
+            raise SarifParseError(f"Unsupported UNC/network path: {raw!r}")
+        if _SCHEME_RE.match(nxt) and not _WINDOWS_DRIVE_RE.match(nxt):
+            raise SarifParseError(f"Unsupported URI scheme in artifact path: {raw!r}")
+        segments = nxt.replace("\\", "/").split("/")
+        if ".." in segments:
+            raise SarifParseError(f"Path traversal rejected in artifact URI: {raw!r}")
+        current = nxt
+
+    return first_decoded
 
 
 def _strip_file_uri_and_slashes(raw: str) -> tuple[str, bool]:
     """Convert file:// URI or filesystem path to POSIX slashes.
 
     Returns (normalized_posix_path, was_absolute).
-    Checks null bytes before and after percent-decoding, rejects UNC/network paths,
-    and rejects non-file URI schemes after percent-decoding.
+    Checks null bytes and control characters before and after percent-decoding,
+    rejects UNC/network paths, double-encoded traversal, and non-file URI schemes.
     """
-    _reject_null_byte(raw, raw)
+    _reject_control_chars(raw, raw)
 
     text = raw.strip()
     if not text:
@@ -100,13 +145,13 @@ def _strip_file_uri_and_slashes(raw: str) -> tuple[str, bool]:
         if parts.netloc and parts.netloc.lower() != "localhost":
             if re.match(r"^[A-Za-z]:$", parts.netloc):
                 decoded_path = unquote(parts.path)
-                _reject_null_byte(decoded_path, raw)
+                _reject_control_chars(decoded_path, raw)
                 path_text = f"{parts.netloc}{decoded_path}"
             else:
                 raise SarifParseError(f"Unsupported file URI authority: {raw!r}")
         else:
             path_text = unquote(parts.path)
-            _reject_null_byte(path_text, raw)
+            _reject_control_chars(path_text, raw)
         # file:///C:/repo/a.py -> path is /C:/repo/a.py
         if (
             len(path_text) >= 3
@@ -117,13 +162,7 @@ def _strip_file_uri_and_slashes(raw: str) -> tuple[str, bool]:
     else:
         if text.startswith("\\\\"):
             raise SarifParseError(f"Unsupported UNC path: {raw!r}")
-        decoded = unquote(text) if "%" in text else text
-        _reject_null_byte(decoded, raw)
-        if decoded.startswith("\\\\") or _NETWORK_DOUBLE_SLASH_RE.match(decoded):
-            raise SarifParseError(f"Unsupported UNC/network path: {raw!r}")
-        if _SCHEME_RE.match(decoded) and not _WINDOWS_DRIVE_RE.match(decoded):
-            raise SarifParseError(f"Unsupported URI scheme in artifact path: {raw!r}")
-        path_text = decoded
+        path_text = _check_encoded_traversal_and_schemes(text, raw)
 
     path_text = path_text.replace("\\", "/")
     is_abs = path_text.startswith("/") or bool(_WINDOWS_DRIVE_RE.match(path_text))

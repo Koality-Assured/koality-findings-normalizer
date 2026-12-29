@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import unquote
 
@@ -25,10 +26,17 @@ from findings_normalizer.schema import (
 
 GRYPE_DIALECT = "grype"
 GRYPE_SCANNER_NAME = "grype"
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
+_SCHEMA_VERSION_RE = re.compile(r"\A[0-9]+(?:\.[0-9]+)*\Z")
 
 
 class GrypeParseError(ParseError):
     """Raised when input is not valid Grype JSON output or contains unsafe paths."""
+
+
+def _reject_control_chars(value: str, field: str) -> None:
+    if _CONTROL_CHAR_RE.search(value):
+        raise GrypeParseError(f"{field} contains control character: {value!r}")
 
 
 def _normalize_grype_path(
@@ -37,15 +45,15 @@ def _normalize_grype_path(
     repo_root: str | None,
     allow_image_ref: bool = False,
 ) -> str:
-    if not isinstance(raw, str) or not raw.strip():
+    if not isinstance(raw, str):
         raise GrypeParseError("Grype location path must be a non-empty string")
-    if "\x00" in raw:
-        raise GrypeParseError(f"Path contains null byte: {raw!r}")
-
+    _reject_control_chars(raw, "Grype location path")
     text = raw.strip()
+    if not text:
+        raise GrypeParseError("Grype location path must be a non-empty string")
+
     decoded = unquote(text) if "%" in text else text
-    if "\x00" in decoded:
-        raise GrypeParseError(f"Path contains null byte: {raw!r}")
+    _reject_control_chars(decoded, "Grype location path")
 
     if (
         allow_image_ref
@@ -93,12 +101,19 @@ def _resolve_source_path(
 
 
 def _extract_dialect_version(data: dict[str, Any], pack: PackDefinition) -> str:
-    """Return declared report schema version when present, else pack default ('16')."""
+    """Return declared report schema version when valid numeric dotted string, else pack default ('16')."""
     schema_obj = data.get("schema")
-    if isinstance(schema_obj, dict):
+    if isinstance(schema_obj, dict) and "version" in schema_obj:
         raw_ver = schema_obj.get("version")
-        if isinstance(raw_ver, str) and raw_ver.strip():
-            return raw_ver.strip()
+        if not isinstance(raw_ver, str):
+            raise GrypeParseError(f"Grype schema.version must be a string: {raw_ver!r}")
+        _reject_control_chars(raw_ver, "Grype schema.version")
+        ver = raw_ver.strip()
+        if not _SCHEMA_VERSION_RE.match(ver):
+            raise GrypeParseError(
+                f"Grype schema.version must be a dotted numeric version: {raw_ver!r}"
+            )
+        return ver
     return pack.default_dialect_version
 
 
@@ -157,8 +172,14 @@ def parse_grype_dict(
         raise GrypeParseError("Grype document must contain a 'matches' array")
 
     ignored = data.get("ignoredMatches")
-    if ignored is not None and not isinstance(ignored, list):
-        raise GrypeParseError("Grype document 'ignoredMatches' must be an array")
+    if ignored is not None:
+        if not isinstance(ignored, list):
+            raise GrypeParseError("Grype document 'ignoredMatches' must be an array")
+        for ig_idx, ig_entry in enumerate(ignored):
+            if not isinstance(ig_entry, dict):
+                raise GrypeParseError(
+                    f"Grype ignoredMatches[{ig_idx}] must be an object"
+                )
 
     if repo_root is not None:
         try:
@@ -179,8 +200,10 @@ def parse_grype_dict(
     scanner_version = "unknown"
     if isinstance(descriptor, dict):
         raw_ver = descriptor.get("version")
-        if isinstance(raw_ver, str) and raw_ver.strip():
-            scanner_version = raw_ver.strip()
+        if isinstance(raw_ver, str):
+            _reject_control_chars(raw_ver, "Grype descriptor.version")
+            if raw_ver.strip():
+                scanner_version = raw_ver.strip()
 
     source_fallback = _resolve_source_path(data, repo_root=repo_root)
 
@@ -195,7 +218,12 @@ def parse_grype_dict(
                 f"Grype matches[{idx}].vulnerability must be an object"
             )
         raw_rule_id = vuln.get("id")
-        if not isinstance(raw_rule_id, str) or not raw_rule_id.strip():
+        if not isinstance(raw_rule_id, str):
+            raise GrypeParseError(
+                f"Grype matches[{idx}].vulnerability.id must be a non-empty string"
+            )
+        _reject_control_chars(raw_rule_id, f"Grype matches[{idx}].vulnerability.id")
+        if not raw_rule_id.strip():
             raise GrypeParseError(
                 f"Grype matches[{idx}].vulnerability.id must be a non-empty string"
             )
@@ -215,9 +243,11 @@ def parse_grype_dict(
 
         raw_purl = artifact.get("purl")
         purl: str | None = None
-        if isinstance(raw_purl, str) and raw_purl.strip():
-            purl = raw_purl.strip()
-            location["purl"] = purl
+        if isinstance(raw_purl, str):
+            _reject_control_chars(raw_purl, f"Grype matches[{idx}].artifact.purl")
+            if raw_purl.strip():
+                purl = raw_purl.strip()
+                location["purl"] = purl
 
         # Dependency findings are not line-addressed; omit start_line/end_line.
         snippet = _extract_artifact_snippet(artifact, purl)

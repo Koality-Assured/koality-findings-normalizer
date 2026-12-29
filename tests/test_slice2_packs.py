@@ -615,3 +615,127 @@ def test_slice2_pack_error_returns_exit_3(monkeypatch) -> None:
         main(["--in", "grype", str(FIXTURES / "grype_basic.json")]) == EXIT_INPUT_ERROR
     )
     assert main(["--in", "noir", str(FIXTURES / "noir_basic.json")]) == EXIT_INPUT_ERROR
+
+
+def test_r1_noir_malformed_url_and_url_stripping_regressions(tmp_path: Path) -> None:
+    # MAJOR-1: malformed IPv6 URL raises NoirParseError -> CLI exit 3 (not ValueError/exit 1).
+    bad_url_file = tmp_path / "noir_bad_url.json"
+    bad_url_file.write_text(
+        json.dumps({"endpoints": [{"url": "http://[invalid/api", "method": "GET"}]}),
+        encoding="utf-8",
+    )
+    assert main(["--in", "noir", str(bad_url_file)]) == EXIT_INPUT_ERROR
+    with pytest.raises(NoirParseError, match="malformed"):
+        parse_noir_dict({"endpoints": [{"url": "//[invalid/api", "method": "GET"}]})
+
+    # MAJOR-2: opaque http:foo/bar rejected.
+    for opaque in ("http:foo/bar", "https:foo/bar"):
+        with pytest.raises(NoirParseError, match="//"):
+            parse_noir_dict({"endpoints": [{"url": opaque, "method": "GET"}]})
+
+    # MAJOR-2: userinfo, host, query, and fragment never leak on full, scheme-relative, or relative URLs.
+    env = parse_noir_dict(
+        {
+            "endpoints": [
+                {
+                    "url": "https://user:secret@host.invalid:8443/api/items?token=abc#frag",
+                    "method": "GET",
+                    "details": {"code_paths": [{"path": "src/items.py", "line": 10}]},
+                },
+                {
+                    "url": "//user:secret@host.invalid/api/items?token=xyz#other",
+                    "method": "GET",
+                    "details": {"code_paths": [{"path": "src/items.py", "line": 10}]},
+                },
+                {
+                    "url": "/api/items?a=1#frag1",
+                    "method": "GET",
+                    "details": {"code_paths": [{"path": "src/items.py", "line": 10}]},
+                },
+                {
+                    "url": "/api/items?a=2#frag2",
+                    "method": "GET",
+                    "details": {"code_paths": [{"path": "src/items.py", "line": 10}]},
+                },
+            ]
+        }
+    )
+    assert len(env["findings"]) == 4
+    ids = {f["finding_id"] for f in env["findings"]}
+    ev_hashes = {f["evidence_hash"] for f in env["findings"]}
+    assert len(ids) == 1
+    assert len(ev_hashes) == 1
+    for finding in env["findings"]:
+        assert finding["location"]["endpoint"] == "/api/items"
+        assert finding["rule_id"] == "GET /api/items"
+        assert "secret" not in json.dumps(finding)
+        assert "token" not in json.dumps(finding)
+        assert "frag" not in json.dumps(finding)
+
+
+def test_r1_control_chars_before_strip_and_shared_path_hardening() -> None:
+    from findings_normalizer.parsers.sarif import SarifParseError, normalize_path
+
+    # MINOR-3: control chars (including leading/trailing \n, \r, \t, \u2028, \u2029) rejected before strip().
+    for ch in ("\n", "\r", "\t", "\x00", "\u2028", "\u2029"):
+        with pytest.raises(NoirParseError, match="control"):
+            parse_noir_dict({"endpoints": [{"url": "/a", "method": f"{ch}GET"}]})
+        with pytest.raises(NoirParseError, match="control"):
+            parse_noir_dict({"passive_results": [{"id": f"rule{ch}", "file": "a.py"}]})
+        with pytest.raises(NoirParseError, match="control"):
+            parse_noir_dict({"version": f"0.19.0{ch}", "endpoints": []})
+        with pytest.raises(NoirParseError, match="control"):
+            parse_noir_dict({"endpoints": [{"url": f"/a{ch}", "method": "GET"}]})
+        with pytest.raises(GrypeParseError, match="control"):
+            parse_grype_dict(
+                {"matches": [{"vulnerability": {"id": f"CVE-2026-1{ch}"}}]}
+            )
+        with pytest.raises(GrypeParseError, match="control"):
+            parse_grype_dict(
+                {
+                    "matches": [
+                        {
+                            "vulnerability": {"id": "CVE-2026-1"},
+                            "artifact": {"purl": f"{ch}pkg:pypi/a@1.0"},
+                        }
+                    ]
+                }
+            )
+        with pytest.raises(GrypeParseError, match="control"):
+            parse_grype_dict({"descriptor": {"version": f"0.87.0{ch}"}, "matches": []})
+        with pytest.raises(GrypeParseError, match="control"):
+            parse_grype_dict({"schema": {"version": f"16{ch}"}, "matches": []})
+
+    # MINOR-4: shared normalize_path rejects ASCII control chars, double-encoded traversal,
+    # and percent-encoded URI schemes.
+    for bad_path in (
+        "src/app\npy",
+        "src/app\r.py",
+        "src/app\t.py",
+        "src/app\u2028.py",
+        "src/app%0a.py",
+        "%252e%252e/etc/passwd",
+        "src/%252e%252e/secret.txt",
+        "file%3A///etc/passwd",
+        "file%253A///etc/passwd",
+    ):
+        with pytest.raises(SarifParseError):
+            normalize_path(bad_path)
+
+    # MINOR-5: ignoredMatches entries must be objects.
+    with pytest.raises(GrypeParseError, match=r"ignoredMatches\[0\]"):
+        parse_grype_dict({"matches": [], "ignoredMatches": ["not-an-object"]})
+    with pytest.raises(GrypeParseError, match=r"ignoredMatches\[1\]"):
+        parse_grype_dict({"matches": [], "ignoredMatches": [{}, 123]})
+
+    # MINOR-6: schema.version rejects non-string or garbage values, accepts dotted numeric.
+    for bad_ver in (16, "", "16-beta", "v16", "16..0", "not-a-version"):
+        with pytest.raises(GrypeParseError, match="schema.version"):
+            parse_grype_dict({"schema": {"version": bad_ver}, "matches": []})
+    ok_ver_env = parse_grype_dict(
+        {
+            "schema": {"version": "16.1.0"},
+            "matches": [{"vulnerability": {"id": "CVE-2026-0999"}, "artifact": {}}],
+        }
+    )
+    assert ok_ver_env["findings"][0]["scanner"]["dialect_version"] == "16.1.0"

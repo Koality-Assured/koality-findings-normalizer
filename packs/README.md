@@ -69,7 +69,7 @@ Checkov JSON output does not include a separate confidence field; pack default i
 
 ### Grype (`grype.json`)
 
-Source fields: `matches[].vulnerability.severity` (case-insensitive lookup via uppercase key). `ignoredMatches` are validated as an array when present and excluded from active findings. Package coordinates populate `location.purl` from `matches[].artifact.purl`; dependency findings omit `start_line`/`end_line`.
+Source fields: `matches[].vulnerability.severity` (case-insensitive lookup via uppercase key). `ignoredMatches` entries are validated as objects when present and excluded from active findings. Declared `schema.version` accepts forward-compatible dotted numeric strings matching `\A[0-9]+(?:\.[0-9]+)*\Z` (default `"16"`); invalid or control-character values are rejected. Package coordinates populate `location.purl` from `matches[].artifact.purl`; dependency findings omit `start_line`/`end_line`.
 
 | Raw value | Mapped severity | Rationale | Source citation |
 | --- | --- | --- | --- |

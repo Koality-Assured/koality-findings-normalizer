@@ -26,7 +26,7 @@ from findings_normalizer.schema import (
 NOIR_DIALECT = "noir"
 NOIR_SCANNER_NAME = "noir"
 _HTTP_METHOD_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 _EXPLICIT_SCHEME_RE = re.compile(r"\A([A-Za-z][A-Za-z0-9+.-]*):")
 
 
@@ -34,8 +34,23 @@ class NoirParseError(ParseError):
     """Raised when input is not valid OWASP Noir JSON output or contains unsafe paths."""
 
 
+def _reject_control_chars(value: str, field: str) -> None:
+    if _CONTROL_CHAR_RE.search(value):
+        raise NoirParseError(f"{field} contains control characters: {value!r}")
+
+
+def _safe_urlsplit(url: str, *, field: str) -> Any:
+    try:
+        return urlsplit(url)
+    except ValueError as exc:
+        raise NoirParseError(f"{field} is malformed: {url!r}") from exc
+
+
 def _normalize_noir_path(raw: Any, *, repo_root: str | None) -> str:
-    if not isinstance(raw, str) or not raw.strip():
+    if not isinstance(raw, str):
+        raise NoirParseError("Noir file path must be a non-empty string")
+    _reject_control_chars(raw, "Noir file path")
+    if not raw.strip():
         raise NoirParseError("Noir file path must be a non-empty string")
     try:
         return normalize_path(raw, repo_root=repo_root)
@@ -44,32 +59,43 @@ def _normalize_noir_path(raw: Any, *, repo_root: str | None) -> str:
 
 
 def _normalize_method(raw: Any, *, idx: int) -> str:
-    if not isinstance(raw, str) or not raw.strip():
-        raise NoirParseError(f"Noir endpoints[{idx}].method must be a non-empty string")
+    field = f"Noir endpoints[{idx}].method"
+    if not isinstance(raw, str):
+        raise NoirParseError(f"{field} must be a non-empty string")
+    _reject_control_chars(raw, field)
+    if not raw.strip():
+        raise NoirParseError(f"{field} must be a non-empty string")
     method = raw.strip().upper()
     if not _HTTP_METHOD_RE.match(method):
-        raise NoirParseError(f"Noir endpoints[{idx}].method is invalid: {raw!r}")
+        raise NoirParseError(f"{field} is invalid: {raw!r}")
     return method
 
 
 def _normalize_endpoint(raw: Any, *, idx: int) -> str:
-    if not isinstance(raw, str) or not raw.strip():
-        raise NoirParseError(f"Noir endpoints[{idx}].url must be a non-empty string")
-    if _CONTROL_CHAR_RE.search(raw):
-        raise NoirParseError(
-            f"Noir endpoints[{idx}].url contains control characters: {raw!r}"
-        )
+    field = f"Noir endpoints[{idx}].url"
+    if not isinstance(raw, str):
+        raise NoirParseError(f"{field} must be a non-empty string")
+    _reject_control_chars(raw, field)
     text = raw.strip()
+    if not text:
+        raise NoirParseError(f"{field} must be a non-empty string")
+
     scheme_match = _EXPLICIT_SCHEME_RE.match(text)
     if scheme_match is not None:
         scheme = scheme_match.group(1).lower()
         if scheme not in ("http", "https"):
-            raise NoirParseError(
-                f"Noir endpoints[{idx}].url has unsupported URI scheme: {raw!r}"
-            )
-        parsed = urlsplit(text)
+            raise NoirParseError(f"{field} has unsupported URI scheme: {raw!r}")
+        if not text.lower().startswith(f"{scheme}://"):
+            raise NoirParseError(f"{field} must include '//' after scheme: {raw!r}")
+        parsed = _safe_urlsplit(text, field=field)
         return parsed.path or "/"
-    return text
+
+    if text.startswith("//"):
+        parsed = _safe_urlsplit("http:" + text, field=field)
+        return parsed.path or "/"
+
+    parsed = _safe_urlsplit(text, field=field)
+    return parsed.path or "/"
 
 
 def _extract_endpoint_location(
@@ -189,7 +215,12 @@ def _parse_passive_result(
     ingested_at: str,
 ) -> dict[str, Any]:
     raw_rule_id = item.get("id")
-    if not isinstance(raw_rule_id, str) or not raw_rule_id.strip():
+    if not isinstance(raw_rule_id, str):
+        raise NoirParseError(
+            f"Noir passive_results[{idx}].id must be a non-empty string"
+        )
+    _reject_control_chars(raw_rule_id, f"Noir passive_results[{idx}].id")
+    if not raw_rule_id.strip():
         raise NoirParseError(
             f"Noir passive_results[{idx}].id must be a non-empty string"
         )
@@ -299,11 +330,11 @@ def parse_noir_dict(
 
     active_pack = pack if pack is not None else load_pack(NOIR_DIALECT)
     raw_version = data.get("version")
-    scanner_version = (
-        raw_version.strip()
-        if isinstance(raw_version, str) and raw_version.strip()
-        else "unknown"
-    )
+    scanner_version = "unknown"
+    if isinstance(raw_version, str):
+        _reject_control_chars(raw_version, "Noir version")
+        if raw_version.strip():
+            scanner_version = raw_version.strip()
     dialect_version = active_pack.default_dialect_version
 
     findings: list[dict[str, Any]] = []
