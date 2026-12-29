@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.resources
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,50 @@ _LOCATION_HASH_FIELDS = (
     "method",
     "endpoint",
 )
+_LONE_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+_HEX64_LOOSE_RE = re.compile(r"^[0-9a-f]{64}$")
+_HEX64_STRICT_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_RFC3339_UTC_LOOSE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$")
+_RFC3339_UTC_STRICT_RE = re.compile(
+    r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\Z"
+)
+_EXT_KEY_LOOSE_RE = re.compile(r"^ext_[a-z0-9]+_[a-z0-9_]+$")
+_EXT_KEY_STRICT_RE = re.compile(r"\Aext_[a-z0-9]+_[a-z0-9_]+\Z")
+_TOP_LEVEL_KNOWN_KEYS = frozenset({"envelope_version", "engine", "pack", "findings"})
+_FINDING_KNOWN_KEYS = frozenset(
+    {
+        "envelope_version",
+        "finding_id",
+        "rule_id",
+        "rule_version",
+        "severity",
+        "location",
+        "evidence_hash",
+        "confidence",
+        "scanner",
+        "timestamps",
+        "message",
+        "severity_raw",
+        "fingerprint",
+    }
+)
+
+
+def _reject_lone_surrogates(obj: Any) -> None:
+    """Reject lone UTF-16 surrogates iteratively without triggering RecursionError."""
+    stack: list[Any] = [obj]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            if _LONE_SURROGATE_RE.search(current):
+                raise ValueError("Lone UTF-16 surrogate not allowed in JSON string")
+        elif isinstance(current, dict):
+            for key, value in current.items():
+                if isinstance(key, str) and _LONE_SURROGATE_RE.search(key):
+                    raise ValueError("Lone UTF-16 surrogate not allowed in JSON key")
+                stack.append(value)
+        elif isinstance(current, list):
+            stack.extend(current)
 
 
 def _reject_json_constant(token: str) -> Any:
@@ -33,8 +78,12 @@ def _reject_json_constant(token: str) -> Any:
 
 
 def strict_json_loads(text: str) -> Any:
-    """Parse JSON strictly per RFC 8259, rejecting NaN/Infinity/-Infinity."""
-    return json.loads(text, parse_constant=_reject_json_constant)
+    """Parse JSON strictly per RFC 8259, rejecting NaN/Infinity/-Infinity and lone surrogates."""
+    if _LONE_SURROGATE_RE.search(text):
+        raise ValueError("Lone UTF-16 surrogate not allowed in JSON input")
+    parsed = json.loads(text, parse_constant=_reject_json_constant)
+    _reject_lone_surrogates(parsed)
+    return parsed
 
 
 def sha256_hex(text: str) -> str:
@@ -132,6 +181,8 @@ def normalize_rfc3339_utc(value: str) -> str:
     """
     if not isinstance(value, str):
         raise ValueError("Timestamp must be a string")
+    if "\n" in value or "\r" in value:
+        raise ValueError(f"Invalid RFC 3339 timestamp: {value!r}")
     raw = value.strip()
     if not raw or ("T" not in raw and "t" not in raw):
         raise ValueError(f"Invalid RFC 3339 timestamp: {value!r}")
@@ -244,10 +295,56 @@ def validate_envelope(
     for err in validator.iter_errors(data):
         json_path = ".".join(str(part) for part in err.absolute_path) or "$"
         errors.append(f"{json_path}: {err.message}")
+    if isinstance(data, dict):
+        for key in data:
+            if (
+                isinstance(key, str)
+                and key not in _TOP_LEVEL_KNOWN_KEYS
+                and _EXT_KEY_LOOSE_RE.match(key)
+                and not _EXT_KEY_STRICT_RE.match(key)
+            ):
+                errors.append(
+                    f"{key!r}: extension key must not contain a trailing newline"
+                )
     if isinstance(data, dict) and isinstance(data.get("findings"), list):
         for idx, finding in enumerate(data["findings"]):
             if not isinstance(finding, dict):
                 continue
+            for key in finding:
+                if (
+                    isinstance(key, str)
+                    and key not in _FINDING_KNOWN_KEYS
+                    and _EXT_KEY_LOOSE_RE.match(key)
+                    and not _EXT_KEY_STRICT_RE.match(key)
+                ):
+                    errors.append(
+                        f"findings.{idx}.{key!r}: "
+                        "extension key must not contain a trailing newline"
+                    )
+            for hex_field in ("finding_id", "evidence_hash"):
+                hex_val = finding.get(hex_field)
+                if (
+                    isinstance(hex_val, str)
+                    and _HEX64_LOOSE_RE.match(hex_val)
+                    and not _HEX64_STRICT_RE.match(hex_val)
+                ):
+                    errors.append(
+                        f"findings.{idx}.{hex_field}: "
+                        "must be exactly 64 lowercase hex characters with no trailing newline"
+                    )
+            timestamps = finding.get("timestamps")
+            if isinstance(timestamps, dict):
+                for ts_field in ("scan_time", "ingested_at"):
+                    ts_val = timestamps.get(ts_field)
+                    if (
+                        isinstance(ts_val, str)
+                        and _RFC3339_UTC_LOOSE_RE.match(ts_val)
+                        and not _RFC3339_UTC_STRICT_RE.match(ts_val)
+                    ):
+                        errors.append(
+                            f"findings.{idx}.timestamps.{ts_field}: "
+                            "must be RFC 3339 UTC with no trailing newline"
+                        )
             location = finding.get("location")
             if not isinstance(location, dict):
                 continue
